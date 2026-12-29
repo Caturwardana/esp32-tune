@@ -105,6 +105,7 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
   // the active cell. `sel` holds a rectangular range as [[r0,c0],[r1,c1]].
   const [sel, setSel] = useState<[number, number][] | null>(null);
   const [locked, setLocked] = useState<Record<string, boolean>>({}); // "r,c" -> locked
+  const [showRebin, setShowRebin] = useState(false);
   const realtimeRef = useRef<RealtimeValues | null>(null);
   const gridRef = useRef<number[][]>([]);
   gridRef.current = grid;
@@ -251,7 +252,7 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
   const opSmooth = (v: number) =>
     applyOp((g) => ops.smooth(g, selCells(), v), 'smooth');
 
-  const opLock = () => {
+  const onLock = () => {
     if (!sel && !active) return;
     const cells = selCells();
     const next = { ...locked };
@@ -260,6 +261,21 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
     const wasLocked = !!next[`${first[0]},${first[1]}`];
     for (const [r, c] of cells) next[`${r},${c}`] = !wasLocked;
     setLocked(next);
+  };
+
+  // Re-bin: replace the grid's axes + Z via ops.rebin (LibreTune RebinDialog).
+  const applyRebin = (newXB: number[], newYB: number[], interpolateZ: boolean) => {
+    if (!grid || !xBins.length || !yBins.length) return;
+    const r = ops.rebin(xBins, yBins, grid, newXB, newYB, interpolateZ);
+    setGrid(r.z);
+    setXBins(r.xBins);
+    setYBins(r.yBins);
+    setXLabels([xLabels[0] || 'X']);
+    setYLabels([yLabels[0] || 'Y']);
+    setSel(null);
+    setActive(null);
+    setDirty(true);
+    setShowRebin(false);
   };
 
   // apply send/burn marks clean if the write succeeded
@@ -424,10 +440,21 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
                 onScale={opScale}
                 onInterpolate={opInterpolate}
                 onSmooth={opSmooth}
-                onLock={opLock}
+                onLock={onLock}
                 onClearSel={() => setSel(null)}
+                onRebin={() => setShowRebin(true)}
                 lockedCount={Object.keys(locked).length}
               />
+              {showRebin && xBins.length > 0 && yBins.length > 0 && (
+                <RebinSheet
+                  xAxisName={xLabels[0] || 'X'}
+                  yAxisName={yLabels[0] || 'Y'}
+                  currentXBins={xBins}
+                  currentYBins={yBins}
+                  onApply={applyRebin}
+                  onClose={() => setShowRebin(false)}
+                />
+              )}
               {active && (
                 <CellToolbar
                   value={grid[active[0]]?.[active[1]] ?? 0}
@@ -759,7 +786,7 @@ function CellToolbar({ value, onStep, onClear, xLabel, yLabel, xBin, yBin, row, 
 
 // Table operations toolbar — port of LibreTune's table editor operations.
 // Each op targets the current selection (or active cell when nothing selected).
-function TableOpsBar({ active, disabled, onSetEqual, onAddOffset, onScale, onInterpolate, onSmooth, onLock, onClearSel, lockedCount, hasUnsaved }: {
+function TableOpsBar({ active, disabled, onSetEqual, onAddOffset, onScale, onInterpolate, onSmooth, onLock, onClearSel, onRebin, lockedCount, hasUnsaved }: {
   active: boolean;
   disabled: boolean;
   hasUnsaved: boolean;
@@ -770,6 +797,7 @@ function TableOpsBar({ active, disabled, onSetEqual, onAddOffset, onScale, onInt
   onSmooth: (v: number) => void;
   onLock: () => void;
   onClearSel: () => void;
+  onRebin: () => void;
   lockedCount: number;
 }) {
   const [eq, setEq] = useState('1');
@@ -801,11 +829,84 @@ function TableOpsBar({ active, disabled, onSetEqual, onAddOffset, onScale, onInt
         <button className="opBtn" disabled={off_disabled} onClick={() => onSmooth(+(smo || '1'))}>S</button>
       </span>
       <button className="opBtn" disabled={off_disabled} onClick={onInterpolate} title="Interpolate (bilinear)">⎍ Interp</button>
+      <button className="opBtn" disabled={off_disabled} onClick={onRebin} title="Re-bin table axes">⇄ Rebin</button>
       <button className="opBtn" disabled={!active && lockedCount === 0} onClick={onLock} title="Lock/unlock selected cells">
         {lockedCount ? `🔓 Unlock (${lockedCount})` : active ? '🔒 Lock' : '🔒 Lock'}
       </button>
       <button className="opBtn" disabled={!active && lockedCount === 0} onClick={onClearSel}>✕ Sel</button>
       {hasUnsaved && <span className="opHelp" style={{ color: 'var(--warning, #d29922)' }}>⚠ belum dikirim</span>}
+    </div>
+  );
+}
+
+// Mobile inline re-bin sheet (port of LibreTune RebinDialog: edit X/Y bins,
+// linear-generate, add/remove, interpolate-Z toggle, original-size preview).
+function RebinSheet({ xAxisName, yAxisName, currentXBins, currentYBins, onApply, onClose }: {
+  xAxisName: string;
+  yAxisName: string;
+  currentXBins: number[];
+  currentYBins: number[];
+  onApply: (x: number[], y: number[], interpolate: boolean) => void;
+  onClose: () => void;
+}) {
+  const [xb, setXb] = useState<number[]>(() => [...currentXBins]);
+  const [yb, setYb] = useState<number[]>(() => [...currentYBins]);
+  const [interp, setInterp] = useState(true);
+
+  const setBin = (arr: number[], set: (n: number[]) => void, i: number, v: string) => {
+    const n = parseFloat(v);
+    if (!isNaN(n)) {
+      const c = [...arr];
+      c[i] = n;
+      set(c);
+    }
+  };
+  const addBin = (arr: number[], set: (n: number[]) => void) => {
+    const last = arr[arr.length - 1] || 0;
+    const step = arr.length > 1 ? arr[arr.length - 1] - arr[arr.length - 2] : 100;
+    set([...arr, +(last + step).toFixed(2)]);
+  };
+  const linear = (arr: number[], set: (n: number[]) => void) => {
+    const min = Math.min(...arr), max = Math.max(...arr);
+    const step = (max - min) / (arr.length - 1 || 1);
+    set(arr.map((_, i) => +(min + step * i).toFixed(2)));
+  };
+  const apply = () => {
+    onApply([...xb].sort((a, b) => a - b), [...yb].sort((a, b) => a - b), interp);
+  };
+
+  return (
+    <div className="rebinSheet">
+      <h4>Re-bin Table ({currentXBins.length}×{currentYBins.length} → {xb.length}×{yb.length})</h4>
+      <div className="rebinRow">
+        <span className="dim">{xAxisName} bins:</span>
+        {xb.map((v, i) => (
+          <input key={`x${i}`} type="number" step="any" value={v}
+            style={{ width: 70 }} onChange={(e) => setBin(xb, setXb, i, e.target.value)} />
+        ))}
+      </div>
+      <div className="rebinRow">
+        <span className="dim">{yAxisName} bins:</span>
+        {yb.map((v, i) => (
+          <input key={`y${i}`} type="number" step="any" value={v}
+            style={{ width: 70 }} onChange={(e) => setBin(yb, setYb, i, e.target.value)} />
+        ))}
+      </div>
+      <div className="rebinRow">
+        <label className="chk"><input type="checkbox" checked={interp} onChange={(e) => setInterp(e.target.checked)} /> Interpolate Z (recommended)</label>
+        <button className="opBtn" onClick={() => { addBin(xb, setXb); }}>+X</button>
+        <button className="opBtn" onClick={() => { setXb(xb.slice(0, -1)); }}>−X</button>
+        <button className="opBtn" onClick={() => { addBin(yb, setYb); }}>+Y</button>
+        <button className="opBtn" onClick={() => { setYb(yb.slice(0, -1)); }}>−Y</button>
+        <button className="opBtn" onClick={() => { linear(xb, setXb); }}>X⇄</button>
+        <button className="opBtn" onClick={() => { linear(yb, setYb); }}>Y⇄</button>
+      </div>
+      <div className="rebinRow">
+        <button className="opBtn" style={{ background: 'var(--success, #238636)', color: 'var(--text-inverse, #0a0e14)' }}
+          onClick={apply} disabled={xb.length < 2 || yb.length < 2}>Apply Re-bin</button>
+        <button className="opBtn" onClick={onClose}>Cancel</button>
+        <button className="opBtn" onClick={() => { setXb([...currentXBins]); setYb([...currentYBins]); }}>Reset</button>
+      </div>
     </div>
   );
 }
