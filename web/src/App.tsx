@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
-import { TuneHub, TableRef, RealtimeValues } from './lib/hub';
-import { EcuDefinition, IniField } from './lib/iniUtils';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { TuneHub, TableRef, RealtimeValues, TunableHub } from './lib/hub';
+import { DemoHub } from './lib/demoHub';
+import { EcuDefinition, IniField, resolveMenuRef } from './lib/iniUtils';
 import AnalogGauge from './components/AnalogGauge';
 import AutoTunePanel from './components/AutoTunePanel';
 import DatalogPanel from './components/DatalogPanel';
@@ -9,13 +10,71 @@ import './App.css';
 // WebSocket URL: same host as page, port 8765 (the ESP32 bridge).
 const WS_URL = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.hostname}:8765`;
 
+// Value -> heatmap color, blue (lean/low) .. green .. yellow .. red (rich/high),
+// the same visual language as LibreTune/TunerStudio heat-maps.
+export function valueHeat(v: number, lo: number, hi: number): string | null {
+  if (!isFinite(v)) return null;
+  const t = hi > lo ? (v - lo) / (hi - lo) : 0.5;
+  const c = Math.max(0, Math.min(1, t));
+  // bands: blue -> cyan -> green -> yellow -> orange -> red
+  const stops: [number, [number, number, number]][] = [
+    [0.0, [33, 74, 136]],
+    [0.25, [35, 116, 160]],
+    [0.5, [63, 185, 80]],
+    [0.7, [210, 153, 34]],
+    [0.85, [240, 121, 53]],
+    [1.0, [248, 81, 73]],
+  ];
+  for (let i = 1; i < stops.length; i++) {
+    if (c <= stops[i][0]) {
+      const [t0, [r0, g0, b0]] = stops[i - 1];
+      const [t1, [r1, g1, b1]] = stops[i];
+      const f = (c - t0) / (t1 - t0);
+      const r = Math.round(r0 + (r1 - r0) * f);
+      const g = Math.round(g0 + (g1 - g0) * f);
+      const b = Math.round(b0 + (b1 - b0) * f);
+      return `rgba(${r},${g},${b},0.55)`;
+    }
+  }
+  return `rgba(${248},${81},${73},0.55)`;
+}
+
+function num2str(v: number): string {
+  if (!isFinite(v)) return '';
+  return Number.isInteger(v) ? String(v) : String(+v.toFixed(1));
+}
+
+// Current live position in table cell coordinates (col = rpm axis, row = load).
+function livePos(
+  realtime: RealtimeValues | null,
+  xLabels: string[],
+  yLabels: string[],
+  xBins: number[],
+  yBins: number[],
+  rpmCh = 'rpm',
+  loadCh = 'fuelLoad',
+): { c: number; r: number } | null {
+  const rpm = realtime ? Number(realtime[rpmCh]) : NaN;
+  const load = realtime ? Number(realtime[loadCh]) : NaN;
+  if (!isFinite(rpm) || !isFinite(load)) return null;
+  if (!xBins.length || !yBins.length) return null;
+  let c = xBins.findIndex((b) => rpm <= b);
+  if (c === -1) c = xBins.length - 1;
+  if (c < 0) c = 0;
+  let r = yBins.findIndex((b) => load <= b);
+  if (r === -1) r = yBins.length - 1;
+  if (r < 0) r = 0;
+  void xLabels; void yLabels;
+  return { c, r };
+}
+
 interface Props {
   iniUrl?: string;
 }
 
 export default function App({ iniUrl = '/speeduino.ini' }: Props) {
-  const hubRef = useRef<TuneHub | null>(null);
-  const [hub, setHub] = useState<TuneHub | null>(null);
+  const hubRef = useRef<TunableHub | null>(null);
+  const [hub, setHub] = useState<TunableHub | null>(null);
   const [state, setState] = useState('');
   const [realtime, setRealtime] = useState<RealtimeValues | null>(null);
   const [def, setDef] = useState<EcuDefinition | null>(null);
@@ -25,13 +84,20 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
   const [grid, setGrid] = useState<number[][]>([]);
   const [xLabels, setXLabels] = useState<string[]>([]);
   const [yLabels, setYLabels] = useState<string[]>([]);
+  const [xBins, setXBins] = useState<number[]>([]);
+  const [yBins, setYBins] = useState<number[]>([]);
   const [iniStatus, setIniStatus] = useState('not loaded');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [, setTick] = useState(0);
   const [showAutotune, setShowAutotune] = useState(false);
   const [showDatalog, setShowDatalog] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [follow, setFollow] = useState(true);
+  const [active, setActive] = useState<[number, number] | null>(null); // [row, col] active cell
   const realtimeRef = useRef<RealtimeValues | null>(null);
+  const gridRef = useRef<number[][]>([]);
+  gridRef.current = grid;
 
   useEffect(() => {
     const h = new TuneHub({ wsUrl: WS_URL, defaultIniUrl: iniUrl });
@@ -51,6 +117,30 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
     return () => h.disconnect();
   }, [iniUrl]);
 
+  const startDemo = async () => {
+    setError('');
+    setState('connecting');
+    setIniStatus('demo mode…');
+    const h = new DemoHub(500);
+    hubRef.current = h;
+    setHub(h);
+    h.onState = (s) => setState(s);
+    h.onRealtime = (r) => { setRealtime(r); realtimeRef.current = r; setTick((t) => t + 1); };
+    h.onError = (m) => setError(m);
+    try {
+      const d = await h.loadIni(iniUrl);
+      setDef(d);
+      setIniStatus(`DEMO: ${d.signature || d.nPages + ' pages'} | ${d.nPages} pages (tanpa ESP32)`);
+      setTables(h.listTables());
+      setChannelNames(d.ochFields.map((f) => f.name).slice(0, 60));
+      await h.connect();
+      setError('Demo mode aktif — semua data disimulasikan, tidak menyentuh hardware.');
+    } catch (e) {
+      setIniStatus('error loading INI: ' + String(e));
+      setState('idle');
+    }
+  };
+
   const onConnect = async () => {
     setError('');
     try { await hub!.connect(); } catch (e) { setError(String((e as Error).message || e)); }
@@ -60,6 +150,8 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
   const openTable = async (t: TableRef) => {
     setActiveTable(t);
     setBusy(true);
+    setDirty(false);
+    setActive(null);
     try {
       const g = await hub!.readTableGrid(t);
       setGrid(g);
@@ -76,10 +168,21 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
         if (n === rows || n === cols) better.push(f.name);
       }
       // Put the RPM-like bin in X, load-like in Y (best effort by name).
-      const rpmLike = better.find((n) => /rpm|rpmbin|bins/i.test(n));
-      const loadLike = better.find((n) => /load|map|tps|bins/i.test(n) && n !== rpmLike);
+      const rpmLike = better.find((n) => /rpm|rpmbin/i.test(n));
+      const loadLike = better.find((n) => /load|map|tps/i.test(n) && n !== rpmLike);
       setXLabels([...(rpmLike ? [rpmLike] : []), ...better.filter((n) => n !== rpmLike && n !== loadLike)]);
       setYLabels(loadLike ? [loadLike] : []);
+      // numeric bins for follow-mode + real axis labels
+      const readBin = async (name: string): Promise<number[]> => {
+        const f = pageFields.find((x) => x.name === name);
+        if (!f) return [];
+        const g2 = await hub!.readTableGrid({ field: f, page: t.page });
+        return g2.map((r) => r[0]);
+      };
+      const rx = rpmLike ? await readBin(rpmLike) : [];
+      const ry = loadLike ? await readBin(loadLike) : [];
+      setXBins(rx.length === cols ? rx : []);
+      setYBins(ry.length === rows ? ry : []);
     } catch (e) {
       setError('read table failed: ' + String(e));
     } finally {
@@ -90,12 +193,14 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
   const setCell = (r: number, c: number, value: number) => {
     if (!grid) return;
     setGrid(grid.map((row, ri) => (ri === r ? row.map((v, ci) => (ci === c ? value : v)) : row)));
+    setDirty(true);
   };
 
+  // apply send/burn marks clean if the write succeeded
   const applyTable = async () => {
     if (!activeTable) return;
     setBusy(true);
-    try { await hub!.writeTableGrid(activeTable, grid); setError(''); }
+    try { await hub!.writeTableGrid(activeTable, gridRef.current); setError(''); setDirty(false); }
     catch (e) { setError('write failed: ' + String(e)); }
     finally { setBusy(false); }
   };
@@ -104,7 +209,7 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
     if (!activeTable) return;
     if (!confirm('Burn page ' + activeTable.page + '? This modifies ECU flash.')) return;
     setBusy(true);
-    try { await hub!.burnPage(activeTable.page); setError(''); }
+    try { await hub!.burnPage(activeTable.page); setError(''); setDirty(false); }
     catch (e) { setError('burn failed: ' + String(e)); }
     finally { setBusy(false); }
   };
@@ -150,6 +255,7 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
 
       <div className="toolbar">
         <button disabled={state === 'connected'} onClick={onConnect}>🔌 Connect</button>
+        <button className="demo-btn" onClick={startDemo}>▶ Demo</button>
         {state === 'connected' && <button onClick={() => hub!.disconnect()}>Disconnect</button>}
         {state === 'connected' && (
           <>
@@ -183,17 +289,13 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
 
       <div className="main">
         <aside className="list">
-          <h3>Tabel &amp; Curve ({tables.length})</h3>
-          <ul>
-            {tables.map((t, i) => (
-              <li key={i} className={activeTable === t ? 'on' : ''}>
-                <button onClick={() => openTable(t)}>
-                  {t.field.name} <small>p{t.page} {t.field.shape?.join('x')}</small>
-                </button>
-              </li>
-            ))}
-            {tables.length === 0 && <li className="dim">Belum ada tabel.</li>}
-          </ul>
+          <h3>Tabel &amp; Curve</h3>
+          <MenuTree
+            def={def}
+            onOpenTable={openTable}
+            activeName={activeTable?.field.name}
+            allTables={tables}
+          />
         </aside>
 
         <section className="content">
@@ -202,14 +304,51 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
               <h2>
                 {activeTable.field.name}
                 <span className="units">{activeTable.field.units}</span>
+                <span className="dirtyFlag">{dirty ? '●' : ''}</span>
               </h2>
               {busy && <div className="busy">Reading…</div>}
-              <TableGrid grid={grid} onCell={setCell}
-                xLabels={xLabels} yLabels={yLabels} field={activeTable.field} />
-              <div className="actions">
-                <button onClick={applyTable} disabled={busy}>💾 Send to ECU (RAM)</button>
+              <div className="viewOpts">
+                <label className="chk">Follow live
+                  <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} />
+                </label>
+                <span className="axisHintTxt">
+                  X: {xLabels[0] || 'RPM-axis'} · Y: {yLabels[0] || 'Load-axis'}
+                </span>
+              </div>
+              <TableGrid
+                grid={grid}
+                onCell={setCell}
+                field={activeTable.field}
+                xLabels={xLabels}
+                yLabels={yLabels}
+                xBins={xBins}
+                yBins={yBins}
+                follow={follow}
+                lp={livePos(realtime, xLabels, yLabels, xBins, yBins,
+                  def?.allByName.has('rpm') ? 'rpm' : 'rpm',
+                  def?.allByName.has('fuelLoad') ? 'fuelLoad' : 'map')}
+                onSelect={(r, c) => setActive([r, c])}
+                active={active}
+              />
+              {active && (
+                <CellToolbar
+                  value={grid[active[0]]?.[active[1]] ?? 0}
+                  onStep={(d) => setCell(active[0], active[1], +(grid[active[0]][active[1]] + d).toFixed(2))}
+                  onClear={() => setActive(null)}
+                  xLabel={xLabels[0]}
+                  yLabel={yLabels[0]}
+                  xBin={xBins[active[1]]}
+                  yBin={yBins[active[0]]}
+                  row={active[0]} col={active[1]}
+                  units={activeTable.field.units}
+                />
+              )}
+              <div className="actions stickyActions">
+                <button onClick={applyTable} disabled={busy || !dirty}
+                  className={dirty ? '' : 'muted'}>{dirty ? '💾 Send ke ECU' : '💾 Send ke ECU'}</button>
                 <button className="warn" onClick={burn} disabled={busy}>🔥 Burn {activeTable.page}</button>
               </div>
+              {dirty && <div className="dirtyNote">Ada perubahan belum dikirim — Send ke ECU dulu, lalu Burn.</div>}
             </>
           ) : (
             <div className="placeholder">
@@ -256,59 +395,216 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
   );
 }
 
+// Sidebar category tree from INI [Menu] (mirrors LibreTune sidebar).
+function MenuTree({ def, onOpenTable, activeName, allTables }: {
+  def: EcuDefinition | null;
+  onOpenTable: (t: TableRef) => void;
+  activeName?: string;
+  allTables: TableRef[];
+}) {
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [q, setQ] = useState('');
+  const tree = def?.menuTree || [];
+  const nameLookup = new Map(allTables.map((t) => [t.field.name, t]));
+
+  const toggle = (id: string) => setExpanded((s) => ({ ...s, [id]: !s[id] }));
+
+  if (!tree.length && allTables.length) {
+    // fallback: no [Menu] — flat list
+    return (
+      <ul>
+        {allTables.map((t, i) => (
+          <li key={i} className={activeName === t.field.name ? 'on' : ''}>
+            <button onClick={() => onOpenTable(t)}>
+              {t.field.name} <small>p{t.page} {t.field.shape?.join('x')}</small>
+            </button>
+          </li>
+        ))}
+      </ul>
+    );
+  }
+
+  const go = (n: MenuNodeLike) => {
+    if (n.type !== 'table' || !n.ref) return;
+    const tbl = resolveMenuItem(n.ref, nameLookup);
+    if (tbl) onOpenTable(tbl);
+  };
+  const render = (nodes: MenuNodeLike[], depth: number): ReactNode[] =>
+    nodes.map((n) => {
+      if (n.type === 'separator') return <li key={n.id} className="sep" />;
+      if (n.type === 'folder') {
+        const open = !!expanded[n.id] || depth === 0;
+        const kids = n.children || [];
+        return (
+          <li key={n.id} className={`folder${open ? ' open' : ''}`}>
+            <button className="folderBtn" onClick={() => toggle(n.id)}>
+              <span className="caret">{open ? '▾' : '▸'}</span>{n.label}
+            </button>
+            {open && kids.length > 0 && <ul>{render(kids, depth + 1)}</ul>}
+          </li>
+        );
+      }
+      const tbl = n.type === 'table' && n.ref ? resolveMenuItem(n.ref, nameLookup) : null;
+      return (
+        <li key={n.id} className={tbl && activeName === tbl.field.name ? 'on' : ''}>
+          <button
+            disabled={!tbl}
+            title={tbl ? '' : (n.special ? 'built-in: ' + n.special : 'dialog/panel (belum di-buka di mobile)')}
+            onClick={() => tbl && onOpenTable(tbl)}>
+            {n.label}
+            {tbl && <small>p{tbl.page} {tbl.field.shape?.join('x')}</small>}
+            {!tbl && <small className="dim">·</small>}
+          </button>
+        </li>
+      );
+    });
+
+  // filter by search
+  let filtered = tree;
+  if (q.trim()) {
+    const ql = q.toLowerCase();
+    const matchTree = (nodes: MenuNodeLike[]): MenuNodeLike[] =>
+      nodes.map((n) => {
+        if (n.label.toLowerCase().includes(ql)) return { ...n };
+        if (n.children) {
+          const c = matchTree(n.children);
+          if (c.length) return { ...n, children: c };
+        }
+        return null;
+      }).filter(Boolean) as MenuNodeLike[];
+    filtered = matchTree(tree);
+  }
+
+  return (
+    <div className="menuTree">
+      <input className="treeSearch" placeholder="cari tabel…"
+        value={q} onChange={(e) => setQ(e.target.value)} />
+      <ul>{render(filtered, 0)}</ul>
+      {!filtered.length && <div className="dim">Tidak ada item.</div>}
+    </div>
+  );
+}
+
+interface MenuNodeLike {
+  id: string;
+  label: string;
+  type: 'folder' | 'table' | 'special' | 'separator' | 'dialog';
+  ref?: string;
+  special?: string;
+  children?: MenuNodeLike[];
+}
+
+function resolveMenuItem(ref: string, lookup: Map<string, TableRef>): TableRef | null {
+  if (lookup.has(ref)) return lookup.get(ref)!;
+  // shared INI resolution (aliases + suffix stripping + case fallback).
+  const resolved = resolveMenuRef(ref, lookup as Map<string, any>);
+  return resolved ? lookup.get(resolved) ?? null : null;
+}
+
 function formatVal(v: any): string {
   if (typeof v === 'number') return Number.isInteger(v) ? String(v) : v.toFixed(1);
   if (typeof v === 'boolean') return v ? 'ON' : 'OFF';
   return String(v ?? '—');
 }
 
-function TableGrid({ grid, onCell, field, xLabels, yLabels }: {
+function TableGrid({ grid, onCell, field, xLabels, yLabels, follow, lp, onSelect, xBins, yBins, active }: {
   grid: number[][];
   onCell: (r: number, c: number, v: number) => void;
   field: IniField;
   xLabels: string[];
   yLabels: string[];
+  follow: boolean;
+  lp: { r: number; c: number } | null;
+  onSelect: (r: number, c: number) => void;
+  xBins: number[];
+  yBins: number[];
+  active: [number, number] | null;
 }) {
-  if (!grid.length) return <div className="dim">Empty table</div>;
+  if (!grid.length) return <div className="dim">Empty table (buka lewat modus nyata/demo)</div>;
   const cols = grid[0]?.length || 0;
   const rows = grid.length;
+  // heat range from the grid itself
+  let lo = Infinity, hi = -Infinity;
+  for (const row of grid) for (const v of row) { if (isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; } }
+  if (!isFinite(lo) || !isFinite(hi)) { lo = 0; hi = 1; }
+  if (lo === hi) hi = lo + 1;
+
+  const cellAt = (r: number, c: number) => (
+    <td key={c}
+      className={`cell${active && active[0] === r && active[1] === c ? ' active' : ''}`}
+      style={{ background: valueHeat(grid[r][c], lo, hi) || 'transparent' }}
+      onClick={() => onSelect(r, c)}>
+      {num2str(grid[r][c])}
+    </td>
+  );
+
   return (
     <div className="tableWrap">
       <table className="tbl">
         <thead>
           <tr>
-            <th>{yLabels[0] || 'Y'}</th>
+            <th className="corner">Y\\X</th>
             {Array.from({ length: cols }).map((_, c) => (
-              <th key={c}>{c + 1}{(xLabels[0] ? '' : '')}</th>
+              <th key={c} className={lp && lp.c === c ? 'live' : ''}>
+                {xBins[c] !== undefined ? num2str(xBins[c]) : c + 1}
+              </th>
             ))}
           </tr>
         </thead>
         <tbody>
           {grid.map((row, r) => (
             <tr key={r}>
-              <th>{r + 1}</th>
-              {row.map((v, c) => (
-                <td key={c}><CellInput value={v} onChange={(nv) => onCell(r, c, nv)} /></td>
-              ))}
+              <th className={lp && lp.r === r ? 'live' : ''}>
+                {yBins[r] !== undefined ? num2str(yBins[r]) : r + 1}
+              </th>
+              {row.map((_, c) => cellAt(r, c))}
             </tr>
           ))}
         </tbody>
       </table>
+      {follow && lp && (
+        <div className="axisHint">
+          <span className="live">Live {xLabels[0] ? `@${xLabels[0]}` : ''}={xBins[lp.c] ?? '?'}
+            , {yLabels[0] ? `@${yLabels[0]}` : ''}={yBins[lp.r] ?? '?'} → sel ({lp.c},{lp.r})</span>
+        </div>
+      )}
       <div className="axisHint">
-        {xLabels.length > 0 && <span>X: {xLabels.join(', ')} · jumlah {cols}</span>}
-        {yLabels.length > 0 && <span>Y: {yLabels.join(', ')} · jumlah {rows}</span>}
+        <span>Ketuk sel untuk edit. Warna = nilai (biru rendah → merah tinggi).</span>
       </div>
     </div>
   );
 }
 
-function CellInput({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+// Floating mobile stepper toolbar for the active cell (no popup dialog).
+function CellToolbar({ value, onStep, onClear, xLabel, yLabel, xBin, yBin, row, col, units }: {
+  value: number;
+  onStep: (d: number) => void;
+  onClear: () => void;
+  xLabel: string;
+  yLabel: string;
+  xBin?: number;
+  yBin?: number;
+  row: number;
+  col: number;
+  units: string;
+}) {
   return (
-    <input
-      type="number"
-      step="0.1"
-      value={Number.isInteger(value) ? value : Number(value.toFixed(2))}
-      onChange={(e) => onChange(parseFloat(e.target.value) || 0)}
-    />
+    <div className="cellToolbar">
+      <div className="ctHead">
+        <span className="ctPos">sel ({row + 1},{col + 1})</span>
+        <span className="ctVal">{num2str(value)} {units}</span>
+        <button className="ghost ctClose" onClick={onClear} aria-label="tutup">✕</button>
+      </div>
+      <div className="ctAxis">
+        {xLabel && <span>{xLabel}: {xBin !== undefined ? num2str(xBin) : '-'}</span>}
+        {yLabel && <span>{yLabel}: {yBin !== undefined ? num2str(yBin) : '-'}</span>}
+      </div>
+      <div className="stepper">
+        <button onClick={() => onStep(-1)}>−1</button>
+        <button onClick={() => onStep(-0.5)}>−.5</button>
+        <button onClick={() => onStep(0.5)}>+.5</button>
+        <button onClick={() => onStep(1)}>+1</button>
+      </div>
+    </div>
   );
 }

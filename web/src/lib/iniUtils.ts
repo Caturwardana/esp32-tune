@@ -35,6 +35,21 @@ export interface IniPage {
   fields: IniField[];
 }
 
+/** One node in the INI [Menu] tree — mirrors LibreTune's SidebarNode. */
+export interface MenuNode {
+  id: string;
+  label: string;            // display label (mnemonic & removed)
+  rawLabel?: string;        // original label (may contain '&')
+  type: 'folder' | 'table' | 'dialog' | 'special' | 'separator';
+  /** table/dialog key from INI (subMenu target). */
+  ref?: string;
+  /** optional INI visibility expression { ... } (not evaluated for now). */
+  condition?: string;
+  /** special std_* names: std_realtime, std_constants, ... */
+  special?: string;
+  children?: MenuNode[];
+}
+
 export interface EcuDefinition {
   signature: string;
   endianness: 'little' | 'big';
@@ -49,6 +64,9 @@ export interface EcuDefinition {
   ochGetCommand: string;
   ochFields: IniField[];
   allByName: Map<string, IniField>;
+  /** top-level INI [Menu] tree (categories like LibreTune sidebar). */
+  menuTree: MenuNode[];
+  menuDialogPage?: number;
 }
 
 export const TYPE_SIZE: Record<string, number> = {
@@ -102,4 +120,66 @@ export function stripInline(s: string): string {
 
 export function parseNumber(s: string): number {
   return parseFloat(s.trim());
+}
+
+// ---------------------------------------------------------------------------
+// Menu ref -> table field resolution
+// ---------------------------------------------------------------------------
+// Speeduino [Menu] subMenu refs name *dialog* targets (veTableDialog,
+// sparkTbl, afrTable1Tbl, fuel2Map, ...) but the tuner edits the raw array
+// field. Resolve a ref to the real 2D-table field name:
+//   1. exact match in allByName,
+//   2. strip trailing Dialog/Tbl/Map suffix,
+//   3. known Speeduino aliases (sparkTbl -> advTable1, fuelTable2Dialog -> veTable2, ...),
+//   4. case/fuzzy fallback.
+export const MENU_REF_ALIASES: Record<string, string> = {
+  sparkTbl: 'advTable1',
+  sparkTable2Dialog: 'advTable2',
+  sparkTableDialog: 'advTable1',
+  fuelTable2Dialog: 'veTable2',
+  fuelTableDialog: 'veTable',
+  fuel2Map: 'veTable2',
+  fuelMap: 'veTable',
+  veTableDialog: 'veTable',
+  afrTable1Tbl: 'afrTable',
+  afrTable1Dialog: 'afrTable',
+  afrTable1Map: 'afrTable',
+  afrTableDialog: 'afrTable',
+  lambdaTable1Tbl: 'lambdaTable',
+  lambdaTable1Dialog: 'lambdaTable',
+  lambdaTable1Map: 'lambdaTable',
+  lambdaTableDialog: 'lambdaTable',
+  boostDialog: 'boostTable',
+  boostTbl: 'boostTable',
+  boostMap: 'boostTable',
+  vvtTableDialog: 'vvtTable',
+  vvtTbl: 'vvtTable',
+  vvtMap: 'vvtTable',
+  vvt2Tbl: 'vvt2Table',
+  vvt2Map: 'vvt2Table',
+  stagingTableDialog: 'stagingTable',
+  stagingMap: 'stagingTable',
+  boostDutyLookup: 'boostTableDutyLookup',
+  dwell_map: 'dwellTable',
+  dwell_tblMap: 'dwellTable',
+  dwellTableDialog: 'dwellTable',
+  warmup: 'warmup',
+};
+
+/** Resolve a [Menu] subMenu ref to an array field name (for editing), or null. */
+export function resolveMenuRef(ref: string, byName: Map<string, IniField>): string | null {
+  const clean = ref.trim();
+  if (byName.has(clean)) return clean;
+  const alias = MENU_REF_ALIASES[clean];
+  if (alias && byName.has(alias)) return alias;
+  // strip common dialog suffixes
+  for (const re of [/Dialog$/i, /Tbl$/i, /TableDialog$/i, /_map$/i, /Map$/i]) {
+    const cand = clean.replace(re, '');
+    if (cand && cand !== clean && byName.has(cand)) return cand;
+  }
+  // case-insensitive exact match
+  for (const name of byName.keys()) {
+    if (name.toLowerCase() === clean.toLowerCase()) return name;
+  }
+  return null;
 }

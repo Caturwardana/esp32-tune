@@ -4,11 +4,11 @@
 // with authority clamping + min-change, and shows a cell heat-map.
 
 import { useEffect, useRef, useState } from 'react';
-import { TuneHub, TableRef } from '../lib/hub';
+import { TunableHub, TableRef } from '../lib/hub';
 import { AutoTuner, DEFAULT_AUTOTUNE, nearestBinIndex, cellKey } from '../lib/autotune';
 
 interface Props {
-  hub: TuneHub;
+  hub: TunableHub;
   onRealtime?: (cb: (v: Record<string, number | boolean | number[] | string>) => void) => void;
   // The hub exposes realtime via subscription; we poll via hub's own timer.
   getRealtime: () => Record<string, number | boolean | number[] | string>;

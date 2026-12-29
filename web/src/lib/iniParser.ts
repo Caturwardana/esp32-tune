@@ -7,8 +7,16 @@
 //   [OutputChannels] — realtime channel map
 //   #define / {expr} interpolation (basic numeric substitution)
 
-import { EcuDefinition, IniField, TYPE_SIZE } from './iniUtils';
+import { EcuDefinition, IniField, MenuNode, TYPE_SIZE } from './iniUtils';
 import { parseNumber, splitTopLevel, stripComments, stripInline, unquote } from './iniUtils';
+
+const STD_SPECIAL: Record<string, string> = {
+  std_constants: 'Constants',
+  std_enrichments: 'Enrichments',
+  std_realtime: 'Realtime',
+  std_warmup: 'Warmup',
+  std_separator: 'Separator',
+};
 
 // Trade a literal token such as "\x30" into its byte value, or -1 if not a byte.
 function parseByteToken(token: string): number[] | null {
@@ -59,6 +67,7 @@ export function parseIni(text: string): EcuDefinition {
     ochGetCommand: '',
     ochFields: [],
     allByName: new Map(),
+    menuTree: [],
   };
 
   // Track current page while parsing page blocks & standalone fields.
@@ -90,6 +99,107 @@ export function parseIni(text: string): EcuDefinition {
     }
     return out;
   };
+
+  // Build a MenuNode for a subMenu/groupChildMenu line.
+  // Format: subMenu = <ref>, "label", <page>, { condition }
+  const menuLeaf = (
+    ref: string,
+    label?: string,
+    condition?: string,
+    special = false,
+  ): MenuNode => {
+    const lbl = label || ref;
+    const clean = lbl.replace(/&/g, '');
+    const isStd = Object.prototype.hasOwnProperty.call(STD_SPECIAL, ref);
+    return {
+      id: 'm_' + ref + '_' + (leafId++),
+      label: clean,
+      rawLabel: label,
+      type: isStd ? 'special' : (special ? 'special' : (ref && !label ? 'folder' : 'table')),
+      ref: isStd ? undefined : ref,
+      special: isStd ? ref : undefined,
+      condition,
+    };
+  };
+  let leafId = 0;
+
+  // Parse the raw [Menu] section body (collected lines) into the def.menuTree.
+  const parseMenuBody = (lines: string[]) => {
+    // stack of (type, label, ref) for nesting: we track folder boundaries.
+    // Simplest robust approach: line-based indent-insensitive — each
+    // menu=/groupMenu= opens a folder, subMenu=/groupChildMenu= a leaf.
+    const root: MenuNode[] = [];
+    let cur: MenuNode | null = null;
+    let stack: { node: MenuNode; indent: number }[] = [];
+    for (const raw of lines) {
+      const clean = stripComments(raw).trim();
+      if (clean.length === 0) continue;
+      let indent = raw.search(/\S/);
+      if (indent < 0) indent = 0;
+      const m = clean.match(/^([A-Za-z_]+)\s*=\s*(.+)$/);
+      if (!m) continue;
+      const key = m[1].toLowerCase();
+      const val = m[2].trim();
+      let label: string | undefined, ref: string | undefined, cond: string | undefined, page: number | undefined;
+      const comma = splitTopLevel(val);
+      // values: ref, "label", [page], {cond}
+      ref = comma[0]?.trim() || '';
+      // label can be at index 1, optionally with '&'
+      const rawLabel = comma[1];
+      label = rawLabel ? unquote(rawLabel) : undefined;
+      // page at index 2 if numeric
+      const p = comma[2]?.trim();
+      if (p && /^-?\d+$/.test(p)) page = parseInt(p, 10);
+      // condition at last index
+      const last = comma[comma.length - 1]?.trim() || '';
+      if (last.startsWith('{') && last.endsWith('}')) cond = last.slice(1, -1).trim();
+
+      // separator / special
+      if (key === 'submenu' && ref === 'std_separator') {
+        root.push({ id: 'sep_' + (leafId++), label: '—', type: 'separator' });
+        continue;
+      }
+      if (key === 'menu' ) {
+        // top-level folder
+        const node: MenuNode = { id: 'f_' + (leafId++), label: (label || ref).replace(/&/g, ''), type: 'folder', children: [] };
+        root.push(node);
+        stack = [{ node, indent }];
+        continue;
+      }
+      if (key === 'groupmenu') {
+        const node: MenuNode = { id: 'g_' + (leafId++), label: (label || ref).replace(/&/g, ''), type: 'folder', children: [] };
+        if (stack.length === 0) root.push(node);
+        else stack[stack.length - 1].node.children!.push(node);
+        stack.push({ node, indent });
+        continue;
+      }
+      if (key === 'groupchildmenu') {
+        const leaf = menuLeaf(ref, label, cond);
+        if (stack.length === 0) root.push(leaf);
+        else stack[stack.length - 1].node.children!.push(leaf);
+        continue;
+      }
+      if (key === 'submenu') {
+        const leaf = menuLeaf(ref, label, cond);
+        if (stack.length === 0) root.push(leaf);
+        else {
+          // find the folder whose indent <= current; pop deeper ones
+          while (stack.length > 1 && stack[stack.length - 1].indent >= indent) stack.pop();
+          stack[stack.length - 1].node.children!.push(leaf);
+        }
+        continue;
+      }
+      if (key === 'menudialog') {
+        def.menuDialogPage = page ?? 1;
+        continue;
+      }
+    }
+    def.menuTree = root;
+  };
+
+  // buffer of current menu section lines
+  let menuLines: string[] = [];
+  let inMenu = false;
 
   const handleField = (page: number, raw: string) => {
     const line = stripComments(raw);
@@ -217,7 +327,15 @@ export function parseIni(text: string): EcuDefinition {
     // section header
     const secMatch = clean.match(/^\[([^\]]+)\]/);
     if (secMatch) {
+      // flush any pending [Menu] buffer before switching sections
+      if (inMenu && menuLines.length) {
+        parseMenuBody(menuLines);
+        inMenu = false;
+        menuLines = [];
+      }
       section = secMatch[1];
+      inMenu = /^Menu$/i.test(section);
+      if (!inMenu) menuLines = [];
       // entering [Constants] resets page accumulator; entering [CurveEditor]
       // or [TableEditor] uses pages too — treat like constants.
       if (section === 'Constants' || section === 'CurveEditor' || section === 'TableEditor') {
@@ -225,6 +343,9 @@ export function parseIni(text: string): EcuDefinition {
       }
       continue;
     }
+
+    // [Menu] body lines buffered for later parse
+    if (inMenu) { menuLines.push(rawLine); continue; }
 
     // #define
     if (clean.startsWith('#define')) {
@@ -264,6 +385,13 @@ export function parseIni(text: string): EcuDefinition {
       if (cmdMatch[1].toLowerCase() === 'pagereadcommand' && !def.readCommand) def.readCommand = t;
       else if (cmdMatch[1].toLowerCase() === 'pagevaluewrite' && !def.writeCommand) def.writeCommand = t;
       else if (cmdMatch[1].toLowerCase() === 'burncommand' && !def.burnCommand) def.burnCommand = t;
+      continue;
+    }
+
+    // signature (MegaTune)
+    const sigMatch = clean.match(/^signature\s*=\s*"?([^"]+?)"?$/i);
+    if (sigMatch && section === 'MegaTune' && !def.signature) {
+      def.signature = sigMatch[1].trim();
       continue;
     }
 
@@ -310,6 +438,9 @@ export function parseIni(text: string): EcuDefinition {
   // Rebuild ochFields from fieldsByPage page 0
   def.ochFields = (fieldsByPage.get(0) || []).filter((f) =>
     f.kind === 'scalar' || f.kind === 'bits' || f.kind === 'array' || f.kind === 'computed');
+
+  // Flush any trailing [Menu] buffer
+  if (inMenu && menuLines.length) parseMenuBody(menuLines);
 
   // Rebuild pages
   for (let p = 1; p <= def.nPages; p++) {

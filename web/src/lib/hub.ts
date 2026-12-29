@@ -18,7 +18,44 @@ export interface TableRef {
   page: number;
 }
 
-export class TuneHub {
+/**
+ * The surface of TuneHub that the UI (App, AutoTunePanel) depends on.
+ * DemoHub implements the same interface so the whole app can run without an
+ * ESP32 (see lib/demoHub.ts). Keeping App bound to this interface instead of
+ * the concrete class makes the live/demo swap type-safe.
+ */
+export interface TunableHub {
+  def: EcuDefinition | null;
+  state: ConnState;
+  onState?: (s: ConnState) => void;
+  onRealtime?: (v: RealtimeValues) => void;
+  onError?: (msg: string) => void;
+  loadIni(url?: string): Promise<EcuDefinition>;
+  connect(): Promise<void>;
+  disconnect(): void;
+  listTables(): TableRef[];
+  readTableGrid(ref: TableRef): Promise<number[][]>;
+  writeTableGrid(ref: TableRef, grid: number[][]): Promise<void>;
+  burnPage(page: number): Promise<void>;
+  exportTune(): Promise<{ signature: string; date: string; pages: Record<number, number[]> }>;
+  importTune(json: { pages: Record<number, number[]> }): Promise<void>;
+  getTableRefByName(name: string): TableRef | null;
+  buildAutotuneContext(requestedTable?: string): Promise<AutotuneContext>;
+}
+
+export interface AutotuneContext {
+  veRef: TableRef;
+  veField: IniField;
+  veGrid: number[][];
+  xBins: number[];
+  yBins: number[];
+  afrGrid: number[][] | null;
+  loadChannel: string;
+  rpmChannel: string;
+  targetAfrFromTable: boolean;
+}
+
+export class TuneHub implements TunableHub {
   def: EcuDefinition | null = null;
   session: EcuSession | null = null;
   state: ConnState = 'idle';
@@ -182,7 +219,7 @@ export class TuneHub {
    * Falls back to the first 2D table on page 2 (Speeduino veTable) if names
    * are not found.
    */
-  async buildAutotuneContext(requestedTable?: string) {
+  async buildAutotuneContext(requestedTable?: string): Promise<AutotuneContext> {
     if (!this.def) throw new Error('No INI loaded');
     // Candidate VE tables (in preference order)
     const veNames = requestedTable
