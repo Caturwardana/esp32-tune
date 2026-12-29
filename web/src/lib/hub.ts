@@ -1,0 +1,251 @@
+// TuneHub — coordinates a session: loads INI, connects to the ESP32 bridge,
+// polls realtime channels, and handles table read/write/burn.
+
+import { EcuDefinition, IniField } from './iniUtils';
+import { parseIni } from './iniParser';
+import { EcuSession, WsBridge, EnvelopeDecoder, readArray, writeArray } from './protocol';
+import { decodeOch, RealtimeValues } from './realtime';
+
+export interface HubOptions {
+  wsUrl: string;
+  defaultIniUrl?: string;
+}
+
+export type ConnState = 'idle' | 'connecting' | 'connected' | 'error';
+
+export interface TableRef {
+  field: IniField;
+  page: number;
+}
+
+export class TuneHub {
+  def: EcuDefinition | null = null;
+  session: EcuSession | null = null;
+  state: ConnState = 'idle';
+  onState?: (s: ConnState) => void;
+  onRealtime?: (v: RealtimeValues) => void;
+  onError?: (msg: string) => void;
+
+  private bridge: WsBridge | null = null;
+  private dec = new EnvelopeDecoder();
+  private pollTimer: number | null = null;
+  private iniText = '';
+  private iniUrl = '';
+  // cached page bytes per page (read at load)
+  private pageCache = new Map<number, Uint8Array>();
+
+  constructor(private opts: HubOptions) {
+    this.iniUrl = opts.defaultIniUrl || '/speeduino.ini';
+  }
+
+  async loadIni(url?: string): Promise<EcuDefinition> {
+    const u = url || this.iniUrl;
+    const resp = await fetch(u);
+    if (!resp.ok) throw new Error(`INI load failed: ${resp.status} ${u}`);
+    const text = await resp.text();
+    return this.parseIniText(text);
+  }
+
+  parseIniText(text: string): EcuDefinition {
+    this.iniText = text;
+    this.def = parseIni(text);
+    return this.def;
+  }
+
+  async connect(): Promise<void> {
+    if (!this.def) await this.loadIni();
+    this.setState('connecting');
+    try {
+      this.bridge = new WsBridge(this.opts.wsUrl);
+      await new Promise<void>((resolve, reject) => {
+        this.bridge!.onOpen(() => resolve());
+        this.bridge!.onClose(() => reject(new Error('WebSocket closed')));
+        // fail fast after 5s
+        setTimeout(() => reject(new Error('Connect timeout')), 5000);
+      });
+      this.session = new EcuSession(this.def!, this.bridge!, this.dec);
+      this.session.start();
+      this.setState('connected');
+      this.startPolling();
+    } catch (e) {
+      this.setState('error');
+      this.onError?.(String((e as Error).message || e));
+      throw e;
+    }
+  }
+
+  disconnect(): void {
+    if (this.pollTimer) { clearInterval(this.pollTimer); this.pollTimer = null; }
+    this.bridge?.close();
+    this.bridge = null;
+    this.session = null;
+    this.setState('idle');
+  }
+
+  private setState(s: ConnState) {
+    this.state = s;
+    this.onState?.(s);
+  }
+
+  private startPolling() {
+    if (this.pollTimer) clearInterval(this.pollTimer);
+    const poll = async () => {
+      if (!this.session) return;
+      try {
+        const och = await this.session.readOch();
+        if (!this.def) return;
+        const vals = decodeOch(och, this.def);
+        this.onRealtime?.(vals);
+      } catch {
+        /* transient poll errors ignored */
+      }
+    };
+    poll();
+    this.pollTimer = window.setInterval(poll, 500) as unknown as number;
+  }
+
+  // ---- Tables ----
+
+  /** List all array (table/curve) fields across all pages. */
+  listTables(): TableRef[] {
+    const out: TableRef[] = [];
+    if (!this.def) return out;
+    for (const p of this.def.pages) {
+      for (const f of p.fields) {
+        if (f.kind === 'array') out.push({ field: f, page: p.page });
+      }
+    }
+    return out;
+  }
+
+  async readTable(page: number): Promise<Uint8Array> {
+    if (!this.session) throw new Error('Not connected');
+    const bytes = await this.session.readPageChunked(page);
+    this.pageCache.set(page, bytes);
+    return bytes;
+  }
+
+  async readTableGrid(ref: TableRef): Promise<number[][]> {
+    const bytes = await this.readTable(ref.page);
+    return readArray(ref.field, bytes);
+  }
+
+  async writeTableGrid(ref: TableRef, grid: number[][]): Promise<void> {
+    if (!this.session) throw new Error('Not connected');
+    let bytes = this.pageCache.get(ref.page);
+    if (!bytes) bytes = await this.readTable(ref.page);
+    const data = new Uint8Array(bytes);
+    writeArray(ref.field, grid, data);
+    await this.session.writePage(ref.page, data);
+    this.pageCache.set(ref.page, data);
+  }
+
+  async burnPage(page: number): Promise<void> {
+    if (!this.session) throw new Error('Not connected');
+    await this.session.burnPage(page);
+  }
+
+  /** Read every page of the ECU and snapshot as a JSON tune file (like .msq). */
+  async exportTune(): Promise<{ signature: string; date: string; pages: Record<number, number[]> }> {
+    if (!this.session) throw new Error('Not connected');
+    if (!this.def) throw new Error('No INI loaded');
+    const pages: Record<number, number[]> = {};
+    for (const p of this.def.pages) {
+      const bytes = await this.readTable(p.page);
+      pages[p.page] = Array.from(bytes);
+    }
+    return { signature: this.def.signature, date: new Date().toISOString(), pages };
+  }
+
+  /** Restore a tune JSON snapshot back into ECU RAM (write every page). */
+  async importTune(json: { pages: Record<number, number[]> }): Promise<void> {
+    if (!this.session) throw new Error('Not connected');
+    for (const [pg, bytesArr] of Object.entries(json.pages)) {
+      const page = parseInt(pg, 10);
+      const data = new Uint8Array(bytesArr);
+      await this.session.writePage(page, data);
+      this.pageCache.set(page, data);
+    }
+  }
+
+  /** Decode a grid into a labelled set (for editing). Engine values already. */
+  getTableRefByName(name: string): TableRef | null {
+    if (!this.def) return null;
+    const f = this.def.allByName.get(name);
+    if (!f) return null;
+    return { field: f, page: f.page };
+  }
+
+  /**
+   * Build an AutoTune context: resolve the VE table + its X/Y axis bins and
+   * the AFR target table (which shares the same axes by convention).
+   * Falls back to the first 2D table on page 2 (Speeduino veTable) if names
+   * are not found.
+   */
+  async buildAutotuneContext(requestedTable?: string) {
+    if (!this.def) throw new Error('No INI loaded');
+    // Candidate VE tables (in preference order)
+    const veNames = requestedTable
+      ? [requestedTable]
+      : ['veTable', 'veTable1', 'fuelTable', 'veTable2'];
+    let veRef: TableRef | null = null;
+    for (const n of veNames) {
+      veRef = this.getTableRefByName(n);
+      if (veRef) break;
+    }
+    if (!veRef) {
+      // fallback: first 2D array on page 2
+      const p2 = this.def.pages.find((p) => p.page === 2);
+      const f2 = p2?.fields.find((f) => f.kind === 'array' && f.shape?.length === 2);
+      if (f2) veRef = { field: f2, page: 2 };
+    }
+    if (!veRef) {
+      // last resort: first 2D array anywhere
+      for (const p of this.def.pages) {
+        const f = p.fields.find((x) => x.kind === 'array' && x.shape?.length === 2);
+        if (f) { veRef = { field: f, page: p.page }; break; }
+      }
+    }
+    if (!veRef) throw new Error('No VE (fuel) table found for AutoTune');
+
+    const veGrid = await this.readTableGrid(veRef);
+    const veField = veRef.field;
+    const pageFields = this.def.pages.find((p) => p.page === veRef.page)?.fields || [];
+
+    // Axis bins: 1D arrays on the same page (rpmBins, fuelLoadBins)
+    const oneD = pageFields.filter((f) => f.kind === 'array' && f.shape?.length === 1);
+    const xBinField = oneD.find((f) => /rpm/i.test(f.name)) || oneD[0];
+    const yBinField = oneD.find((f) => /load|map/i.test(f.name)) || oneD[1] || oneD[0];
+
+    const xBinsRaw = xBinField ? await this.readTableGrid({ field: xBinField, page: veRef.page }) : [];
+    const yBinsRaw = yBinField ? await this.readTableGrid({ field: yBinField, page: veRef.page }) : [];
+    const xBins = xBinsRaw.map((r) => r[0]);
+    const yBins = yBinsRaw.map((r) => r[0]);
+
+    // AFR target table (afrTable), same axes
+    const afrRef = this.getTableRefByName('afrTable') ||
+      (() => { const f = this.def!.allByName.get('afrTable1'); return f ? { field: f, page: f.page } : null; })();
+    let afrGrid: number[][] | null = null;
+    if (afrRef) {
+      try { afrGrid = await this.readTableGrid(afrRef); } catch { /* ignore */ }
+    }
+    // Load-axis realtime channel name (fuelLoad vs map)
+    const loadChannel = yBinField?.name.replace('Bins', '').replace('bins', '') || 'fuelLoad';
+
+    return {
+      veRef,
+      veField,
+      veGrid,
+      xBins,
+      yBins,
+      afrGrid,
+      loadChannel: loadChannel !== 'fuelLoad' && this.def.allByName.has(loadChannel)
+        ? loadChannel
+        : (this.def.allByName.has('fuelLoad') ? 'fuelLoad' : 'map'),
+      rpmChannel: 'rpm',
+      targetAfrFromTable: !!afrGrid,
+    };
+  }
+}
+
+export type { RealtimeValues };

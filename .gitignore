@@ -1,0 +1,28 @@
+# --- Node / web app ---
+web/node_modules/
+web/dist/
+npm-debug.log*
+web/.vite/
+
+# --- Firmware build artifacts (BOM/data gz are generated) ---
+firmware/data/*.gz
+firmware/data/speeduino.ini
+!firmware/data/.gitkeep
+firmware/build/
+firmware/sketch/*.bin
+firmware/sketch/*.elf
+
+# --- Tooling / OS ---
+.idea/
+.vscode/
+*.suo
+*.user
+Thumbs.db
+.DS_Store
+
+# --- Sensitive / local config ---
+firmware/secrets.h
+firmware/*.local.h
+
+# --- Reference INI is large but source-of-truth for tests: keep it. ---
+# (reference_speeduino.ini stays tracked — parser tests depend on it)

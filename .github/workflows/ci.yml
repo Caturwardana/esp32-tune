@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+# The web app + protocol logic is the primary surface: build it and run the
+# full test suite (protocol wire-format, INI parser, AutoTune math, Datalog).
+# The firmware sketch is also compile-checked, but toolchain noise from the
+# Arduino ESP32 core must never block web CI, so that job is best-effort.
+jobs:
+  web:
+    name: Web — typecheck, build & test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build (tsc + vite)
+        run: npm run build
+
+      - name: Build firmware data bundle
+        run: npm run build:data
+        # verifies the reference speeduino.ini is present and gz-packs cleanly
+
+      - name: Test — protocol wire format
+        run: npm run test:protocol
+
+      - name: Test — INI parser
+        run: npm run test:ini
+
+      - name: Test — AutoTune math
+        run: npm run test:autotune
+
+      - name: Test — Datalog
+        run: npm run test:datalog
+
+  firmware-compile:
+    name: Firmware — Arduino compile check
+    runs-on: ubuntu-latest
+    continue-on-error: true   # never block main CI on toolchain noise
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install arduino-cli
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh | BINDIR=$HOME/bin sh
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+
+      - name: Configure + install ESP32 core
+        run: |
+          arduino-cli config init --additional-urls "https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json"
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32
+
+      - name: Link Websockets library (README requires it)
+        run: arduino-cli lib install "WebSockets" || true
+
+      - name: Compile firmware.ino (ESP32 dev module)
+        run: |
+          arduino-cli compile --fqbn esp32:esp32:esp32 ./firmware/firmware.ino
