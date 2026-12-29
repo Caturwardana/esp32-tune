@@ -34,6 +34,22 @@
 > Jika `firmware/data/` kosong, ESP32 menampilkan placeholder
 > (`webpage.h`) — masih bisa diakses untuk cek WiFi.
 
+## Multi-INI di flash ESP32 (beberapa versi / beberapa ECU)
+
+Firmware mendukung **beberapa INI sekaligus** di flash, dikelola dari web:
+
+- API: `GET /ini/list`, `GET /ini/get?name=`, `POST /ini/upload?slug=` (body
+  gzip), `GET /ini/delete?name=`, `GET /ini/activate?name=`.
+- Setiap INI disimpan **terkompresi gzip** di `/ini/<slug>.ini.gz` (kompresi
+  terjadi di browser saat upload — hemat flash). File `/ini_active` mencatat
+  yang aktif, disajikan sebagai `/speeduino.ini` (kompatibel).
+- Dari HP: buka app → tombol **🗄** di header → upload file `.ini`, **import
+  dari raw URL** (mis. file `rusefi.ini` di GitHub), hapus, atau aktifkan versi.
+- Dropdown versi di header (simpanan `lt.ini`) untuk berpindah ECU/versi tanpa
+  re-flash.
+- `speeduino` (bawaan) tetap ada sebagai fallback bila `/ini/*` kosong — web
+  murni statis (GitHub Pages/demo) juga jalan lewat `/speeduino.ini`.
+
 ## Pakai dari HP
 
 1. HP join ke hotspot/router yang sama dengan ESP32.

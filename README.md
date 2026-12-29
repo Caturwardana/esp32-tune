@@ -105,6 +105,9 @@ esp32-tune/
   `LIVE_TAIL=2048`), export **CSV** seluruh sesi
 - **Preferensi lokal** (`localStorage`): tema terang/gelap, satuan
   (Decimal/Gauge/ms), preset, autocommit — tanpa server, tersimpan di HP
+- **Multi-INI di flash ESP32**: simpan beberapa INI (berbagai versi Speeduino
+  / ECU lain seperti **rusEFI**) di flash; pilih versi via dropdown, upload
+  file `.ini` atau **import dari raw URL** (mis. GitHub), hapus — tanpa re-flash
 - **Demo mode**: hub tiruan di browser (tanpa ESP32) untuk mencoba seluruh
   UI — pakai `tune_url=demo` / tombol Demo di header
 

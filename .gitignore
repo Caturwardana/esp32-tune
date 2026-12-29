@@ -3,6 +3,8 @@ web/node_modules/
 web/dist/
 npm-debug.log*
 web/.vite/
+web/dev.out
+web/dev.err
 
 # --- Firmware build artifacts (BOM/data gz are generated) ---
 firmware/data/*.gz
