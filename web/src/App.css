@@ -373,3 +373,22 @@ table.tbl td.locked::after {
   padding: 5px 6px; font-size: 13px; min-width: 0;
 }
 .spActions { margin-top: 10px; }
+/* ---- Tune history panel (versioning) ---- */
+.thPanel { display: flex; flex-direction: column; gap: 8px; }
+.thCommit { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.thCommit .treeSearch { flex: 1; min-width: 140px; }
+.thList { display: flex; flex-direction: column; gap: 6px; max-height: 55vh; overflow-y: auto; }
+.thItem {
+  background: var(--bg-elevated, #161b22); border: 1px solid var(--border-subtle, #3a4048);
+  border-radius: var(--radius-md, 3px); padding: 6px 8px;
+}
+.thItem.on { border-color: var(--border-focus, #58a6ff); }
+.thRow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.thBranch { font-size: 10px; font-weight: 700; color: var(--accent, #f78166);
+  border: 1px solid var(--accent, #f78166); border-radius: 4px; padding: 0 5px; }
+.thMsg { font-weight: 600; font-size: 13px; flex: 1; }
+.thDate { font-size: 11px; color: var(--text-muted, #8b949e); font-variant-numeric: tabular-nums; }
+.thSub { font-size: 11px; color: var(--text-muted, #8b949e); margin-top: 2px; }
+.thDiff { border-top: 1px solid var(--border-subtle, #3a4048); margin-top: 6px; padding-top: 6px;
+  display: flex; flex-direction: column; gap: 4px; font-size: 11px; }
+.thDiffRow { display: flex; gap: 10px; color: var(--text-secondary, #9ca6b0); flex-wrap: wrap; }

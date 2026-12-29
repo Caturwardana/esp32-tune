@@ -7,7 +7,9 @@ import AutoTunePanel from './components/AutoTunePanel';
 import DatalogPanel from './components/DatalogPanel';
 import PresetDashboard, { type PresetId } from './components/PresetDashboard';
 import SettingsPanel from './components/SettingsPanel';
+import TuneHistoryPanel from './components/TuneHistoryPanel';
 import { displayChannel, type UnitPref } from './lib/units';
+import { TuneHistory } from './lib/versioning';
 import * as ops from './lib/tableOps';
 import './theme.css';
 import './App.css';
@@ -109,9 +111,14 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
   const [locked, setLocked] = useState<Record<string, boolean>>({}); // "r,c" -> locked
   const [showRebin, setShowRebin] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const [autoCommit, setAutoCommit] = useState(() => localStorage.getItem('lt.autocommit') !== '0');
   const [preset, setPreset] = useState<PresetId>(() =>
     (localStorage.getItem('lt.preset') as PresetId) || 'basic');
   useEffect(() => { localStorage.setItem('lt.preset', preset); }, [preset]);
+  useEffect(() => { localStorage.setItem('lt.autocommit', autoCommit ? '1' : '0'); }, [autoCommit]);
+  const histRef = useRef<TuneHistory | null>(null);
+  if (!histRef.current) histRef.current = new TuneHistory();
   // Undo/redo history (LibreTune history trail): snapshots of the grid.
   const [history, setHistory] = useState<number[][][]>([]);
   const [histIdx, setHistIdx] = useState(-1);
@@ -349,7 +356,17 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
   const applyTable = async () => {
     if (!activeTable) return;
     setBusy(true);
-    try { await hub!.writeTableGrid(activeTable, gridRef.current); setError(''); setDirty(false); }
+    try {
+      await hub!.writeTableGrid(activeTable, gridRef.current);
+      setError('');
+      setDirty(false);
+      if (autoCommit && histRef.current) {
+        try {
+          const tune = await hub!.exportTune();
+          await histRef.current.commit({ signature: tune.signature, message: `send ${activeTable.field.name}`, branch: 'main', pages: tune.pages });
+        } catch { /* auto-commit best effort */ }
+      }
+    }
     catch (e) { setError('write failed: ' + String(e)); }
     finally { setBusy(false); }
   };
@@ -424,6 +441,7 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
             </label>
             <button className={showAutotune ? 'active' : ''} onClick={() => setShowAutotune(!showAutotune)}>🔥 AutoTune</button>
             <button className={showDatalog ? 'active' : ''} onClick={() => setShowDatalog(!showDatalog)}>📈 Datalog</button>
+            <button className={showHistory ? 'active' : ''} onClick={() => setShowHistory(!showHistory)}>🗂 History</button>
           </>
         )}
         {error && <span className="error">{error}</span>}
@@ -597,6 +615,16 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
           getRealtime={() => (realtimeRef.current || {}) as any}
           onError={(m) => setError(m)}
           onClose={() => setShowDatalog(false)}
+        />
+      )}
+
+      {showHistory && hub && (
+        <TuneHistoryPanel
+          hub={hub}
+          autoCommit={autoCommit}
+          setAutoCommit={setAutoCommit}
+          onError={(m) => setError(m)}
+          onClose={() => setShowHistory(false)}
         />
       )}
 
