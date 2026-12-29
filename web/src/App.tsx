@@ -5,6 +5,7 @@ import { EcuDefinition, IniField, resolveMenuRef } from './lib/iniUtils';
 import AnalogGauge from './components/AnalogGauge';
 import AutoTunePanel from './components/AutoTunePanel';
 import DatalogPanel from './components/DatalogPanel';
+import PresetDashboard, { type PresetId } from './components/PresetDashboard';
 import { displayChannel, type UnitPref } from './lib/units';
 import * as ops from './lib/tableOps';
 import './theme.css';
@@ -106,6 +107,9 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
   const [sel, setSel] = useState<[number, number][] | null>(null);
   const [locked, setLocked] = useState<Record<string, boolean>>({}); // "r,c" -> locked
   const [showRebin, setShowRebin] = useState(false);
+  const [preset, setPreset] = useState<PresetId>(() =>
+    (localStorage.getItem('lt.preset') as PresetId) || 'basic');
+  useEffect(() => { localStorage.setItem('lt.preset', preset); }, [preset]);
   // Undo/redo history (LibreTune history trail): snapshots of the grid.
   const [history, setHistory] = useState<number[][][]>([]);
   const [histIdx, setHistIdx] = useState(-1);
@@ -426,23 +430,7 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
       {/* Dashboard — always visible when connected */}
       {state === 'connected' && (
         <div className="dashboard">
-          <AnalogGauge label="RPM" value={rt('rpm')} min={0} max={8500} unit="rpm"
-            color="#ff6a5e" redline={7000} size={150} big digits={0} />
-          <AnalogGauge label="MAP" value={rt('map')} min={0} max={250} unit={displayChannel('map', 1, unitPref).unit || 'kPa'}
-            color="#58a6ff" size={110} digits={0} />
-          <AnalogGauge label="COOL" value={rt('coolant')} min={unitPref === 'imperial' ? -40 : -40}
-            max={unitPref === 'imperial' ? 320 : 160} unit={displayChannel('coolant', 1, unitPref).unit || '°C'}
-            color="#3fb950" warningHigh={unitPref === 'imperial' ? 230 : 110} size={110} digits={0} />
-          <AnalogGauge label="IAT" value={rt('iat')} min={-40}
-            max={unitPref === 'imperial' ? 320 : 160} unit={displayChannel('iat', 1, unitPref).unit || '°C'}
-            color="#d29922" size={110} digits={0} />
-          <AnalogGauge label="AFR" value={unitPref === 'imperial' ? (rt('afr') / 14.7) : rt('afr')}
-            min={unitPref === 'imperial' ? 0.55 : 8} max={unitPref === 'imperial' ? 1.36 : 20}
-            unit={displayChannel('afr', 1, unitPref).unit || 'AFR'}
-            color="#bc8cff"
-            warningLow={unitPref === 'imperial' ? 0.75 : 11}
-            warningHigh={unitPref === 'imperial' ? 1.09 : 16}
-            size={110} digits={2} />
+          <PresetDashboard preset={preset} rt={realtime || {}} unitPref={unitPref} setPreset={setPreset} />
         </div>
       )}
 

@@ -325,3 +325,28 @@ table.tbl td.locked::after {
   border-radius: var(--radius-md, 3px);
 }
 .dlFoot { margin-top: 10px; font-size: 11px; color: var(--text-muted, #8b949e); }
+/* ---- Preset dashboards (LibreTune default templates, mobile) ---- */
+.presetDash { width: 100%; }
+.presetTabs { display: flex; gap: 6px; margin-bottom: 8px; }
+.presetTab {
+  border: 1px solid var(--border-default, #484f58); background: var(--bg-hover, #21262d);
+  color: var(--text-secondary, #9ca6b0); border-radius: var(--radius-md, 3px);
+  padding: 4px 12px; font-size: 11px; font-weight: 600; text-transform: uppercase; cursor: pointer;
+}
+.presetTab.on { background: var(--primary, #238636); color: var(--text-inverse, #0a0e14); border-color: var(--primary, #238636); }
+.pdWrap { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; justify-content: center; }
+.pdCol { display: flex; flex-direction: column; gap: 8px; min-width: 180px; flex: 1; max-width: 260px; }
+.pdBars { gap: 10px; }
+.pdGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; width: 100%; }
+.roCell {
+  background: var(--bg-elevated, #161b22); border: 1px solid var(--border-default, #484f58);
+  border-left-width: 3px; border-radius: var(--radius-md, 3px); padding: 6px 10px;
+}
+.roLabel { display: block; font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted, #8b949e); }
+.roVal { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.roVal small { font-size: 10px; font-weight: 400; color: var(--text-muted, #8b949e); margin-left: 3px; }
+.barGauge { width: 100%; }
+.bgLabel { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-secondary, #9ca6b0); margin-bottom: 3px; }
+.bgVal { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text-primary, #d1d9e0); }
+.bgTrack { height: 8px; border-radius: 4px; background: var(--bg-hover, #21262d); overflow: hidden; }
+.bgFill { height: 100%; border-radius: 4px; }
