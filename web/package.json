@@ -15,7 +15,8 @@
     "test:datalog": "npx tsx scripts/datalog-test.mts",
     "test:curve": "npx tsx scripts/curve-test.mts",
     "test:lib": "npx tsx scripts/lib-test.mts",
-    "test": "npm run test:protocol && npm run test:ini && npm run test:autotune && npm run test:datalog && npm run test:lib && npm run test:curve"
+    "test:inistore": "npx tsx scripts/verify-inistore.mts",
+    "test": "npm run test:protocol && npm run test:ini && npm run test:autotune && npm run test:datalog && npm run test:lib && npm run test:curve && npm run test:inistore"
   },
   "dependencies": {
     "react": "^18.3.1",
