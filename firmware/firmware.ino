@@ -61,7 +61,11 @@ const size_t UART_RX_BUF = 2048;
 uint8_t uartBuffer[UART_RX_BUF];
 
 // ---------------------------------------------------------------------------
-// Gzip decode header sniff — serve gz when Accept-Encoding allows
+// Gzip file serving.
+//
+// All on-flash web assets are pre-gzipped (index.html.gz, asset .gz, INI .gz).
+// We stream the raw gzip bytes and set `Content-Encoding: gzip`; browsers
+// transparently decode it in fetch()/streamFile. Never decompress on ESP32.
 // ---------------------------------------------------------------------------
 void sendGzFile(const String& path, const String& contentType) {
 #if defined(USE_LITTLEFS) || defined(USE_SPIFFS)
@@ -74,13 +78,7 @@ void sendGzFile(const String& path, const String& contentType) {
     httpServer.send(500, "text/plain", "open failed");
     return;
   }
-  if (httpServer.header("Accept-Encoding").indexOf("gzip") >= 0) {
-    httpServer.streamFile(f, contentType);
-    f.close();
-    return;
-  }
-  // Request without gzip: decompress on the fly (small pages).
-  // For MVP we rely on browsers always sending gzip; otherwise fallback.
+  httpServer.sendHeader("Content-Encoding", "gzip");
   httpServer.streamFile(f, contentType);
   f.close();
 #else
@@ -112,6 +110,174 @@ void handleGzAsset() {
 void handleIni() {
   sendGzFile("/speeduino.ini.gz", "text/plain; charset=utf-8");
 }
+
+// ---------------------------------------------------------------------------
+// Multi-INI config manager — store several INI files in flash and pick one.
+//
+// Files are stored gzip-compressed (compression happens in the browser) under
+// `/ini/<slug>.ini.gz`. A small `/ini_active` file records which one the app
+// serves as `/speeduino.ini` (kept for backward compatibility).
+//
+// API (all JSON unless noted):
+//   GET    /ini/list                 -> { active, ecus:[{name,bytes}] }
+//   GET    /ini/get?name=<slug>      -> the active/given INI (text, gzip on wire)
+//   POST   /ini/upload?slug=<s>      -> raw body is gzip'd INI; saves + sets active if none
+//   GET    /ini/delete?name=<slug>   -> remove a stored INI
+//   GET    /ini/activate?name=<slug> -> set `/speeduino.ini` source
+// ---------------------------------------------------------------------------
+#if defined(USE_LITTLEFS) || defined(USE_SPIFFS)
+const String INI_DIR    = "/ini";
+const char* INI_ACTIVE_PATH = "/ini_active";
+const char* LEGACY_SLUG     = "speeduino"; // file name of the packed default
+
+String slugify(const String& s) {
+  String out;
+  for (unsigned i = 0; i < s.length(); i++) {
+    char c = s.charAt(i);
+    if (isalnum((unsigned char)c) || c == '-' || c == '_' || c == '.') out += c;
+    else out += '_';
+  }
+  if (out.length() == 0) out = LEGACY_SLUG;
+  if (out.length() > 48) out = out.substring(0, 48);
+  return out;
+}
+
+String readActiveIni() {
+  if (FILESYSTEM.exists(INI_ACTIVE_PATH)) {
+    File f = FILESYSTEM.open(INI_ACTIVE_PATH, "r");
+    if (f) {
+      String s = f.readString();
+      f.close();
+      s.trim();
+      if (s.length() > 0) return slugify(s);
+    }
+  }
+  return LEGACY_SLUG;
+}
+
+void writeActiveIni(const String& name) {
+  File f = FILESYSTEM.open(INI_ACTIVE_PATH, "w");
+  if (f) { f.print(name); f.close(); }
+}
+
+String iniPath(const String& slug) { return INI_DIR + "/" + slug + ".ini.gz"; }
+
+bool iniExists(const String& slug) { return FILESYSTEM.exists(iniPath(slug)); }
+
+void handleIniList() {
+  String json = "{\"active\":\"";
+  json += readActiveIni();
+  json += "\",\"ecus\":[";
+  bool first = true;
+  File dir = FILESYSTEM.open(INI_DIR);
+  if (dir && dir.isDirectory()) {
+    while (File f = dir.openNextFile()) {
+      String name = String(f.name());
+      if (!name.endsWith(".ini.gz")) continue;
+      // "/ini/speeduino.ini.gz" -> "speeduino"
+      int slash = name.lastIndexOf('/');
+      String slug = name.substring(slash + 1, name.length() - 7);
+      if (!first) json += ",";
+      first = false;
+      json += "{\"name\":\"";
+      json += slug;
+      json += "\",\"bytes\":";
+      json += f.size();
+      json += "}";
+    }
+    dir.close();
+  }
+  json += "]}";
+  httpServer.send(200, "application/json", json);
+}
+
+void handleIniGet() {
+  String name = slugify(httpServer.arg("name"));
+  if (name.length() == 0) name = readActiveIni();
+  sendGzFile(iniPath(name), "text/plain; charset=utf-8");
+}
+
+void handleIniUpload() {
+  if (!httpServer.hasArg("slug")) {
+    httpServer.send(400, "text/plain", "missing slug");
+    return;
+  }
+  String slug = slugify(httpServer.arg("slug"));
+  String body = httpServer.arg("plain"); // raw gzip body (POST no-multipart)
+  if (body.length() < 8) {
+    httpServer.send(400, "text/plain", "empty body");
+    return;
+  }
+  // Flash guard: refuse absurdly large uploads.
+  if (body.length() > 1024 * 1024) {
+    httpServer.send(413, "text/plain", "too large (>1MB)");
+    return;
+  }
+  if (!FILESYSTEM.exists(INI_DIR)) FILESYSTEM.mkdir(INI_DIR);
+  File f = FILESYSTEM.open(iniPath(slug), "w");
+  if (!f) {
+    httpServer.send(500, "text/plain", "open failed");
+    return;
+  }
+  f.write((const uint8_t*)body.c_str(), body.length());
+  f.close();
+  // If nothing is marked active yet, make the first upload the active one.
+  if (!FILESYSTEM.exists(INI_ACTIVE_PATH)) writeActiveIni(slug);
+  String json = "{\"ok\":true,\"name\":\"";
+  json += slug;
+  json += "\",\"bytes\":";
+  json += body.length();
+  json += "}";
+  httpServer.send(200, "application/json", json);
+}
+
+void handleIniDelete() {
+  String name = slugify(httpServer.arg("name"));
+  if (name.length() == 0) name = readActiveIni();
+  if (!iniExists(name)) {
+    httpServer.send(404, "text/plain", "no such ini");
+    return;
+  }
+  FILESYSTEM.remove(iniPath(name));
+  // If we removed the active file, fall back to the last remaining (or legacy)
+  String active = readActiveIni();
+  if (name == active) {
+    String fallback = LEGACY_SLUG;
+    File dir = FILESYSTEM.open(INI_DIR);
+    if (dir && dir.isDirectory()) {
+      while (File f = dir.openNextFile()) {
+        String fn = String(f.name());
+        if (fn.endsWith(".ini.gz")) {
+          int slash = fn.lastIndexOf('/');
+          fallback = fn.substring(slash + 1, fn.length() - 7);
+          break;
+        }
+      }
+      dir.close();
+    }
+    writeActiveIni(fallback);
+  }
+  String json = "{\"ok\":true,\"deleted\":\"";
+  json += name;
+  json += "\",\"active\":\"";
+  json += readActiveIni();
+  json += "\"}";
+  httpServer.send(200, "application/json", json);
+}
+
+void handleIniActivate() {
+  String name = slugify(httpServer.arg("name"));
+  if (!iniExists(name)) {
+    httpServer.send(404, "text/plain", "no such ini");
+    return;
+  }
+  writeActiveIni(name);
+  String json = "{\"ok\":true,\"active\":\"";
+  json += name;
+  json += "\"}";
+  httpServer.send(200, "application/json", json);
+}
+#endif // USE_LITTLEFS || USE_SPIFFS
 
 void handleStatus() {
   String json = "{\"wifi\":\"";
@@ -188,6 +354,13 @@ void setup() {
   httpServer.on("/", handleRoot);
   httpServer.on("/status", handleStatus);
   httpServer.on("/speeduino.ini", handleIni);
+#if defined(USE_LITTLEFS) || defined(USE_SPIFFS)
+  httpServer.on("/ini/list", handleIniList);
+  httpServer.on("/ini/get", handleIniGet);
+  httpServer.on("/ini/upload", HTTP_POST, handleIniUpload);
+  httpServer.on("/ini/delete", handleIniDelete);
+  httpServer.on("/ini/activate", handleIniActivate);
+#endif
   httpServer.on("/assets.js.gz", handleGzAsset);
   httpServer.onNotFound([]() {
     String p = httpServer.uri();

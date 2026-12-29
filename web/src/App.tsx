@@ -9,6 +9,8 @@ import PresetDashboard, { type PresetId } from './components/PresetDashboard';
 import SettingsPanel from './components/SettingsPanel';
 import TuneHistoryPanel from './components/TuneHistoryPanel';
 import CurveEditorMobile from './components/CurveEditor';
+import IniManager from './components/IniManager';
+import { listInis, getIniText, isDefaultIni } from './lib/iniStore';
 import { displayChannel, type UnitPref } from './lib/units';
 import { TuneHistory } from './lib/versioning';
 import * as ops from './lib/tableOps';
@@ -116,6 +118,12 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
   const [settingsDialog, setSettingsDialog] = useState<string>('engine_constants');
   const [showHistory, setShowHistory] = useState(false);
   const [autoCommit, setAutoCommit] = useState(() => localStorage.getItem('lt.autocommit') !== '0');
+  // Active INI version (slug; e.g. "speeduino", "rusefi-..."). Persisted.
+  const [activeIni, setActiveIni] = useState<string>(() =>
+    localStorage.getItem('lt.ini') || 'speeduino');
+  const [iniList, setIniList] = useState<{ name: string; bytes: number }[]>([]);
+  const [showIniManager, setShowIniManager] = useState(false);
+  useEffect(() => { localStorage.setItem('lt.ini', activeIni); }, [activeIni]);
   // Curve editor: currently open curve (name) + its loaded bins.
   const [curve, setCurve] = useState<CurveRef | null>(null);
   const [curveData, setCurveData] = useState<{ x: number[]; y: number[] }>({ x: [], y: [] });
@@ -153,16 +161,25 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
     h.onState = (s) => setState(s);
     h.onRealtime = (r) => { setRealtime(r); realtimeRef.current = r; setTick((t) => t + 1); };
     h.onError = (m) => setError(m);
-    h.loadIni(iniUrl)
-      .then((d) => {
+    // Discover stored INI versions on the ESP32 (empty/broken on dev server).
+    listInis().then((l) => setIniList(l.ecus)).catch(() => setIniList([]));
+    // Load INI by slug: default uses /speeduino.ini, others use /ini/get?name=.
+    getIniText(activeIni)
+      .then((text) => {
+        const d = h.parseIniText(text);
         setDef(d);
         setIniStatus(`loaded: ${d.signature || d.nPages + ' pages'} | ${d.nPages} pages`);
         setTables(h.listTables());
         setChannelNames(d.ochFields.map((f) => f.name).slice(0, 60));
+        // INI version changed: close any editor showing the old ECU's data.
+        setActiveTable(null);
+        setGrid([]);
+        setCurve(null);
+        setShowSettings(false);
       })
       .catch((e) => setIniStatus('error loading INI: ' + String(e)));
     return () => h.disconnect();
-  }, [iniUrl]);
+  }, [activeIni, iniUrl]);
 
   const startDemo = async () => {
     setError('');
@@ -175,7 +192,7 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
     h.onRealtime = (r) => { setRealtime(r); realtimeRef.current = r; setTick((t) => t + 1); };
     h.onError = (m) => setError(m);
     try {
-      const d = await h.loadIni(iniUrl);
+      const d = h.parseIniText(await getIniText(activeIni));
       setDef(d);
       setIniStatus(`DEMO: ${d.signature || d.nPages + ' pages'} | ${d.nPages} pages (tanpa ESP32)`);
       setTables(h.listTables());
@@ -450,6 +467,17 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
           <option value="metric">Metric (°C/kPa/AFR)</option>
           <option value="imperial">Imperial (°F/psi/λ)</option>
         </select>
+        {/* INI version picker — stored on the ESP32 flash (multi-INI). */}
+        <select className="menuBtn" title="Versi INI (ECU)"
+          value={activeIni} onChange={(e) => setActiveIni(e.target.value)}>
+          {iniList.length ? (
+            iniList.map((e) => <option key={e.name} value={e.name}>{e.name}</option>)
+          ) : (
+            <option value="speeduino">speeduino (bawaan)</option>
+          )}
+        </select>
+        <button className="menuBtn" title="Kelola INI versi (upload/import/hapus)"
+          onClick={() => setShowIniManager(true)}>🗄</button>
         <span className="ini">{iniStatus}</span>
       </header>
 
@@ -681,6 +709,19 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
           onWrite={writeCurve}
           onError={(m) => setError(m)}
           onClose={() => setCurve(null)}
+        />
+      )}
+
+      {showIniManager && (
+        <IniManager
+          onClose={() => setShowIniManager(false)}
+          onActivate={(slug) => {
+            // Switch app to the newly selected INI (triggers re-parse).
+            setActiveIni(slug);
+            // refresh the stored version list in background
+            void listInis().then((l) => setIniList(l.ecus)).catch(() => {});
+          }}
+          onError={(m) => setError(m)}
         />
       )}
     </div>

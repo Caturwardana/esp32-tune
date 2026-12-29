@@ -33,6 +33,8 @@ export interface TunableHub {
   onRealtime?: (v: RealtimeValues) => void;
   onError?: (msg: string) => void;
   loadIni(url?: string): Promise<EcuDefinition>;
+  /** Parse raw INI text directly (multi-INI: text already fetched by caller). */
+  parseIniText(text: string): EcuDefinition;
   connect(): Promise<void>;
   disconnect(): void;
   listTables(): TableRef[];

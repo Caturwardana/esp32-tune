@@ -1,0 +1,90 @@
+/* IniManager — modal to manage INI versions stored on the ESP32 flash. */
+.imOverlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+}
+.imModal {
+  background: var(--panel, #161a20);
+  border: 1px solid var(--border, #2a2f38);
+  border-radius: 12px;
+  width: min(92vw, 520px);
+  max-height: 85vh;
+  overflow: auto;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.imHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.imHead h2 { margin: 0; font-size: 1rem; }
+.imList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 40vh;
+  overflow: auto;
+}
+.imList li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border, #2a2f38);
+  border-radius: 8px;
+  background: var(--bg-elev, #101318);
+}
+.imList li.active { border-color: #3a8f5a; background: rgba(58, 143, 90, 0.08); }
+.imName { font-weight: 600; flex: 1; display: flex; align-items: center; gap: 8px; }
+.imActions { display: flex; gap: 6px; }
+.imUpload {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.imUrl { display: flex; gap: 6px; }
+.imUrl input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border, #2a2f38);
+  background: var(--bg-elev, #101318);
+  color: var(--text, #e8eef2);
+}
+.imNameRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.imNameRow input[type="text"] {
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border, #2a2f38);
+  background: var(--bg-elev, #101318);
+  color: var(--text, #e8eef2);
+}
+.tiny { font-size: 0.75rem; line-height: 1.4; }
+.btn-file {
+  display: inline-block;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--accent, #2f6feb);
+  color: #fff;
+  cursor: pointer;
+  font-size: 0.85rem;
+}
