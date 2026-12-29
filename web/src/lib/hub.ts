@@ -48,6 +48,21 @@ export interface TunableHub {
   writeConstant(page: number, offset: number, type: string, scale: number, translate: number, engineValue: number): Promise<void>;
   /** All scalar/bits constant fields across pages (for a settings panel). */
   listConstants(): IniField[];
+  /** True when the ECU session is live (constants can be read/written). */
+  isConnected(): boolean;
+  /**
+   * Current value map for constants (name -> engine value).
+   * Works connected (read from ECU RAM) OR offline (falls back to the INI
+   * factory defaultValue when the ECU isn't reachable — lets "Engine
+   * Constants" open without hardware).
+   */
+  readConstantState(): Promise<Record<string, number>>;
+  /**
+   * Apply constant values. Writes to ECU RAM when connected; offline builds a
+   * dirty map so the values survive in the panel until a connection exists.
+   * Returns true if anything was written to the ECU, false if only staged.
+   */
+  writeConstantState(vals: Record<string, number>): Promise<boolean>;
   /** INI [CurveEditor] definitions ({name: CurveRef}). */
   listCurves(): CurveRef[];
   /** Read curve X bins + Y values by name (arrays resolved via INI). */
@@ -286,6 +301,76 @@ export class TuneHub implements TunableHub {
     if (!y || y.kind !== 'array') throw new Error('curve Y field missing: ' + c.yBinsField);
     const yRef = { field: y, page: y.page };
     await this.writeTableGrid(yRef, yBins.map((v) => [v]));
+  }
+
+  // ---- Constants: offline-safe (reads INI defaults when the ECU is absent) ----
+
+  private offConst = new Map<string, number>();
+
+  isConnected(): boolean {
+    return !!this.session && this.state === 'connected';
+  }
+
+  async readConstantState(): Promise<Record<string, number>> {
+    const fields = this.listConstants();
+    const out: Record<string, number> = {};
+    const connected = this.isConnected();
+    for (const f of fields) {
+      // explicit offline value takes priority (user edited while disconnected)
+      const staged = this.offConst.get(f.name);
+      if (staged !== undefined) { out[f.name] = staged; continue; }
+      if (!connected) {
+        if (f.kind === 'bits') {
+          const d = this.def?.defaults.get(f.name)?.[0];
+          out[f.name] = d ?? 0;
+        } else {
+          const d = this.def?.defaults.get(f.name)?.[0];
+          if (d !== undefined) {
+            out[f.name] = (d - f.translate) / (f.scale || 1);
+          } else {
+            out[f.name] = (f.lo || 0);
+          }
+        }
+        continue;
+      }
+      try {
+        const raw = (await this.readConstant(f.page, f.offset, f.type, 1, 0)) >>> 0;
+        out[f.name] = f.kind === 'bits'
+          ? raw & (f.bitTo !== undefined ? ((1 << (f.bitTo - (f.bitFrom ?? 0) + 1)) - 1) : 1)
+          : raw * f.scale + f.translate;
+      } catch {
+        /* unreadable -> leave as undefined (panel shows blank/0) */
+      }
+    }
+    return out;
+  }
+
+  async writeConstantState(vals: Record<string, number>): Promise<boolean> {
+    const fields = this.listConstants();
+    let wrote = false;
+    for (const f of fields) {
+      const v = vals[f.name];
+      if (v === undefined) continue;
+      if (!this.isConnected()) {
+        // stage offline; applied to the ECU on a later Send once connected
+        this.offConst.set(f.name, v);
+        continue;
+      }
+      const lo = f.lo || 0, hi = f.hi || 255;
+      const ev = Math.max(lo, Math.min(hi, v));
+      if (f.kind === 'bits') {
+        const raw = (await this.readConstant(f.page, f.offset, f.type, 1, 0)) >>> 0;
+        const from = f.bitFrom ?? 0, to = f.bitTo ?? from;
+        const width = to - from + 1;
+        const mask = (((1 << width) - 1) << from) >>> 0;
+        const poked = (raw & ~mask) | (((ev | 0) << from) & mask);
+        await this.writeConstant(f.page, f.offset, f.type, 1, 0, poked);
+      } else {
+        await this.writeConstant(f.page, f.offset, f.type, f.scale, f.translate, ev);
+      }
+      wrote = true;
+    }
+    return wrote;
   }
 
   /**

@@ -16,19 +16,6 @@ interface Props {
   onClose: () => void;
 }
 
-function domask(field: IniField, raw: number): number {
-  const from = field.bitFrom ?? 0, to = field.bitTo ?? from;
-  const width = to - from + 1;
-  const mask = (((1 << width) - 1) << from) >>> 0;
-  return (raw & mask) >>> from;
-}
-function poke(field: IniField, raw: number, val: number): number {
-  const from = field.bitFrom ?? 0, to = field.bitTo ?? from;
-  const width = to - from + 1;
-  const mask = (((1 << width) - 1) << from) >>> 0;
-  return (raw & ~mask) | ((val << from) & mask);
-}
-
 export default function SettingsPanel({ hub, onError, onClose }: Props) {
   const [fields, setFields] = useState<IniField[]>([]);
   const [vals, setVals] = useState<Record<string, number>>({});
@@ -36,21 +23,19 @@ export default function SettingsPanel({ hub, onError, onClose }: Props) {
   const [busy, setBusy] = useState(false);
   const [q, setQ] = useState('');
 
-  // Load the full constant list once.
+  // Load the full constant list once. Uses hub.readConstantState which works
+  // offline (falls back to INI [ConstantsExtensions] defaultValue) so the
+  // settings can be opened and staged without an ECU connected.
   useEffect(() => {
     const f = hub.listConstants();
     setFields(f);
     (async () => {
-      const v: Record<string, number> = {};
-      for (const field of f) {
-        try {
-          let raw = await hub.readConstant(field.page, field.offset, field.type, 1, 0);
-          raw = raw >>> 0;
-          const val = field.kind === 'bits' ? domask(field, raw) : raw * field.scale + field.translate;
-          v[field.name] = val;
-        } catch { /* skip unreadable */ }
+      try {
+        const v = await hub.readConstantState();
+        setVals(v);
+      } catch {
+        // leave blank; user can still type values (they'll be staged)
       }
-      setVals(v);
     })();
   }, [hub]);
 
@@ -73,18 +58,11 @@ export default function SettingsPanel({ hub, onError, onClose }: Props) {
     setBusy(true);
     let err = '';
     try {
-      for (const f of fields) {
-        const v = vals[f.name];
-        if (v === undefined) continue;
-        // For bits we must read-modify-write (pack into the existing raw byte).
-        if (f.kind === 'bits') {
-          const raw = (await hub.readConstant(f.page, f.offset, f.type, 1, 0)) >>> 0;
-          await hub.writeConstant(f.page, f.offset, f.type, 1, 0, poke(f, raw, v | 0));
-        } else {
-          await hub.writeConstant(f.page, f.offset, f.type, f.scale, f.translate, v);
-        }
-      }
+      const wrote = await hub.writeConstantState(vals);
       setDirty(false);
+      onError(wrote
+        ? 'Settings terkirim ke ECU (RAM) — Burn terpisah.'
+        : 'Belum terhubung ke ECU — perubahan disimpan sebagai draft offline. Hubungkan + tekan Send lagi saat LIVE untuk mengirim.');
     } catch (e) {
       err = String((e as Error).message || e);
       onError(err);
@@ -101,6 +79,13 @@ export default function SettingsPanel({ hub, onError, onClose }: Props) {
       <div className="spHead">
         <h2>⚙ Settings (constants) <span className="units">{fields.length} fields</span></h2>
         <button className="ghost" onClick={onClose}>✕</button>
+      </div>
+      <div className="spMode">
+        {hub.isConnected() ? (
+          <span className="chip ok">● LIVE — baca/tulis ke ECU RAM</span>
+        ) : (
+          <span className="warn">⍰ OFFLINE — nilai dari default INI; Send akan disimpan sebagai draft sampai terhubung</span>
+        )}
       </div>
       <div className="spSearch">
         <input className="treeSearch" placeholder="cari pengaturan…" value={q} onChange={(e) => setQ(e.target.value)} />

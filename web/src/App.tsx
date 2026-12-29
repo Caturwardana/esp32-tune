@@ -484,8 +484,10 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
             def={def}
             onOpenTable={openTable}
             onOpenSpecial={(label, special) => {
-              // std_constants / std_realtime → settings panel; others noted.
-              if (special === 'std_constants' || special === 'std_realtime' || /constant|setting/i.test(label)) {
+              // std_constants / std_realtime / any dialog-style settings node
+              // → settings panel (offline-capable: shows INI defaults).
+              if (special === 'std_constants' || special === 'std_realtime' ||
+                  /^dialog:/.test(special) || /constant|setting|Config/i.test(label)) {
                 setShowSettings(true);
               } else {
                 setError(`Panel '${special || label}' belum di-port + belum dibuka di mobile — aktif di desktop LibreTune.`);
@@ -742,6 +744,10 @@ function MenuTree({ def, onOpenTable, onOpenSpecial, onOpenCurve, activeName, al
       const isSpecial = n.type === 'special' || !!n.special;
       // 1D curve from [CurveEditor]: ref names the curve Y array.
       const crv = !tbl && n.type !== 'special' ? curveByName(n?.ref || '') : null;
+      // Settings-style dialog (e.g. engine_constants, triggerSettings): not a
+      // table or curve, but a collection of scalar/bits constants. Can open
+      // offline (INI defaults) — route it to the constants panel.
+      const dialogRef = !tbl && !crv && !isSpecial && !!n.ref ? n.ref : null;
       return (
         <li key={n.id} className={(tbl && activeName === tbl.field.name) || (crv && activeName === crv.name) ? 'on' : ''}>
           {isSpecial ? (
@@ -752,13 +758,14 @@ function MenuTree({ def, onOpenTable, onOpenSpecial, onOpenCurve, activeName, al
             </button>
           ) : (
             <button
-              disabled={!tbl && !crv}
-              title={tbl ? '' : (crv ? 'curve editor' : (n.special ? 'built-in: ' + n.special : 'dialog/panel (belum di-buka di mobile)'))}
-              onClick={() => { if (tbl) onOpenTable(tbl); else if (crv) onOpenCurve(crv); }}>
+              disabled={!tbl && !crv && !dialogRef}
+              title={tbl ? '' : (crv ? 'curve editor' : (dialogRef ? 'settings dialog (constants)' : 'dialog/panel (belum di-buka di mobile)'))}
+              onClick={() => { if (tbl) onOpenTable(tbl); else if (crv) onOpenCurve(crv); else if (dialogRef) onOpenSpecial(n.label, 'dialog:' + dialogRef); }}>
               {n.label}
               {tbl && <small>p{tbl.page} {tbl.field.shape?.join('x')}</small>}
               {crv && <small className="dim">📈 curve</small>}
-              {!tbl && !crv && <small className="dim">·</small>}
+              {dialogRef && !tbl && !crv && <small className="dim">⚙</small>}
+              {!tbl && !crv && !dialogRef && <small className="dim">·</small>}
             </button>
           )}
         </li>

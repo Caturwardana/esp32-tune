@@ -81,6 +81,9 @@ export interface EcuDefinition {
   menuDialogPage?: number;
   /** INI [CurveEditor] 1D curves (name -> definition). */
   curveRefs: Map<string, CurveRef>;
+  /** IniField name -> its factory default value(s) from [ConstantsExtensions]
+   *  defaultValue. Lets the settings panel offer/edit values offline (no ECU). */
+  defaults: Map<string, number[]>;
 }
 
 export const TYPE_SIZE: Record<string, number> = {

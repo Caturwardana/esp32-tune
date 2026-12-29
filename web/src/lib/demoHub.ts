@@ -276,6 +276,66 @@ export class DemoHub {
     return out.filter((f) => !/^(pad|reserved|unused)/i.test(f.name)).slice(0, 400);
   }
 
+  // ---- constants state (demo mirrors TuneHub, always connected) ----
+
+  private offConst = new Map<string, number>();
+
+  isConnected(): boolean {
+    return this.state === 'connected';
+  }
+
+  async readConstantState(): Promise<Record<string, number>> {
+    const fields = this.listConstants();
+    const out: Record<string, number> = {};
+    const connected = this.state === 'connected';
+    for (const f of fields) {
+      const staged = this.offConst.get(f.name);
+      if (staged !== undefined) { out[f.name] = staged; continue; }
+      if (!connected) {
+        const d = this.def?.defaults.get(f.name)?.[0];
+        out[f.name] = f.kind === 'bits' ? (d ?? 0) : (d !== undefined ? (d - f.translate) / (f.scale || 1) : (f.lo || 0));
+        continue;
+      }
+      try {
+        const raw = (await this.readConstant(f.page, f.offset, f.type, 1, 0)) >>> 0;
+        out[f.name] = f.kind === 'bits'
+          ? raw & (f.bitTo !== undefined ? ((1 << (f.bitTo - (f.bitFrom ?? 0) + 1)) - 1) : 1)
+          : raw * f.scale + f.translate;
+      } catch {
+        const d = this.def?.defaults.get(f.name)?.[0];
+        out[f.name] = f.kind === 'bits' ? (d ?? 0) : (d !== undefined ? (d - f.translate) / (f.scale || 1) : (f.lo || 0));
+      }
+    }
+    return out;
+  }
+
+  async writeConstantState(vals: Record<string, number>): Promise<boolean> {
+    const fields = this.listConstants();
+    let wrote = false;
+    const connected = this.state === 'connected';
+    for (const f of fields) {
+      const v = vals[f.name];
+      if (v === undefined) continue;
+      const lo = f.lo || 0, hi = f.hi || 255;
+      const ev = Math.max(lo, Math.min(hi, v));
+      this.offConst.set(f.name, v);
+      if (!connected) continue; // staged only — applied once connected (mirrors TuneHub)
+      try {
+        if (f.kind === 'bits') {
+          const raw = (await this.readConstant(f.page, f.offset, f.type, 1, 0)) >>> 0;
+          const from = f.bitFrom ?? 0, to = f.bitTo ?? from;
+          const width = to - from + 1;
+          const mask = (((1 << width) - 1) << from) >>> 0;
+          await this.writeConstant(f.page, f.offset, f.type, 1, 0, (raw & ~mask) | (((ev | 0) << from) & mask));
+        } else {
+          await this.writeConstant(f.page, f.offset, f.type, f.scale, f.translate, ev);
+        }
+        wrote = true;
+      } catch { /* keep staged */ }
+    }
+    return wrote;
+  }
+
   // ---- curves (demo: same in-memory pages) ----
 
   listCurves(): CurveRef[] {

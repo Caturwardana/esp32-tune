@@ -69,6 +69,7 @@ export function parseIni(text: string): EcuDefinition {
     allByName: new Map(),
     menuTree: [],
     curveRefs: new Map(),
+    defaults: new Map(),
   };
 
   // Track current page while parsing page blocks & standalone fields.
@@ -339,8 +340,8 @@ export function parseIni(text: string): EcuDefinition {
       section = secMatch[1];
       inMenu = /^Menu$/i.test(section);
       if (!inMenu) menuLines = [];
-      // entering [Constants] resets page accumulator; entering [CurveEditor]
-      // or [TableEditor] uses pages too — treat like constants.
+      // entering [Constants] (and curve/table editors that share page layout)
+      // resets the page accumulator.
       if (section === 'Constants' || section === 'CurveEditor' || section === 'TableEditor') {
         lastBytesInPage = 0;
       }
@@ -393,6 +394,16 @@ export function parseIni(text: string): EcuDefinition {
 
     // [Menu] body lines buffered for later parse
     if (inMenu) { menuLines.push(rawLine); continue; }
+
+    // [ConstantsExtensions] — factory defaultValue per field (incl. arrays).
+    if (section === 'ConstantsExtensions') {
+      const dv = clean.match(/^defaultValue\s*=\s*([A-Za-z_]\w*)\s*,\s*(.+)$/i);
+      if (dv) {
+        const vals = splitTopLevel(dv[2]).map(parseNumber).filter((n) => !isNaN(n));
+        if (vals.length) def.defaults.set(dv[1], vals);
+      }
+      continue;
+    }
 
     // #define
     if (clean.startsWith('#define')) {

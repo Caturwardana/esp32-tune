@@ -60,5 +60,40 @@ const back = await hub.readCurve('time_accel_tpsdot_curve');
 check('write/read Y round-trips', writeY.every((v, i) => back.yBins[i] === v));
 check('X bins remain read-only (size preserved)', back.xBins.length === writeY.length);
 
+// Offline constants: parse [ConstantsExtensions] defaultValue, and DemoHub
+// (not connected) reads them back + can stage writes offline.
+const INI2 = `
+[MegaTune]
+signature = "speeduino offline-test"
+
+[Constants]
+page = 1
+pageSize = 256
+sparkMode = scalar, U08, 0, "", 1, 0, 0, 4, 0
+nInjectors = scalar, U08, 1, "", 1, 0, 1, 8, 0
+stoich    = scalar, U16, 2, "AFR", 0.1, 0, 7, 18, 1
+
+[ConstantsExtensions]
+defaultValue = sparkMode, 0
+defaultValue = nInjectors, 4
+defaultValue = stoich, 14.7
+`;
+console.log('— offline constants ([ConstantsExtensions]) —');
+const def2 = parseIni(INI2);
+check('defaults: sparkMode=0', def2.defaults.get('sparkMode')?.[0] === 0);
+check('defaults: nInjectors=4', def2.defaults.get('nInjectors')?.[0] === 4);
+check('defaults: stoich=14.7', Math.abs((def2.defaults.get('stoich')?.[0] ?? 0) - 14.7) < 1e-9);
+const hub2 = new DemoHub(50);
+await hub2.parseIniText(INI2);
+// DemoHub not connected: readConstantState falls back to defaults.
+const st0 = await hub2.readConstantState();
+check('offline read: sparkMode default', st0.sparkMode === 0);
+check('offline read: nInjectors default', st0.nInjectors === 4);
+// Staging a write offline marks values; demo writes through to in-memory page.
+await hub2.writeConstantState({ sparkMode: 2, nInjectors: 6 });
+const st1 = await hub2.readConstantState();
+check('offline staged: sparkMode=2', st1.sparkMode === 2);
+check('offline staged: nInjectors=6', st1.nInjectors === 6);
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
