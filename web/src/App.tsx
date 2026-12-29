@@ -106,6 +106,11 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
   const [sel, setSel] = useState<[number, number][] | null>(null);
   const [locked, setLocked] = useState<Record<string, boolean>>({}); // "r,c" -> locked
   const [showRebin, setShowRebin] = useState(false);
+  // Undo/redo history (LibreTune history trail): snapshots of the grid.
+  const [history, setHistory] = useState<number[][][]>([]);
+  const [histIdx, setHistIdx] = useState(-1);
+  // Copy buffer: rectangular grid + its top-left cell (LibreTune copy/paste).
+  const [clip, setClip] = useState<{ z: number[][]; r: number; c: number } | null>(null);
   const realtimeRef = useRef<RealtimeValues | null>(null);
   const gridRef = useRef<number[][]>([]);
   gridRef.current = grid;
@@ -177,6 +182,9 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
     setActive(null);
     setSel(null);
     setLocked({});
+    setHistory([]);
+    setHistIdx(-1);
+    setClip(null);
     try {
       const g = await hub!.readTableGrid(t);
       setGrid(g);
@@ -217,7 +225,29 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
 
   const setCell = (r: number, c: number, value: number) => {
     if (!grid) return;
-    setGrid(grid.map((row, ri) => (ri === r ? row.map((v, ci) => (ci === c ? value : v)) : row)));
+    const next = grid.map((row, ri) => (ri === r ? row.map((v, ci) => (ci === c ? value : v)) : row));
+    pushHist();
+    setGrid(next);
+    setDirty(true);
+  };
+
+  // ---- Undo/redo (LibreTune history trail) ----
+  const pushHist = () => {
+    setHistory((h) => [...h.slice(0, histIdx + 1), grid]);
+    setHistIdx((i) => i + 1);
+  };
+  const canUndo = histIdx > 0;
+  const canRedo = histIdx < history.length - 1;
+  const undo = () => {
+    if (!canUndo) return;
+    setHistIdx((i) => i - 1);
+    setGrid(history[histIdx - 1]);
+    setDirty(true);
+  };
+  const redo = () => {
+    if (!canRedo) return;
+    setHistIdx((i) => i + 1);
+    setGrid(history[histIdx + 1]);
     setDirty(true);
   };
 
@@ -237,6 +267,7 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
     if (!cells.length) return;
     const next = fn(grid);
     // bump dirty only if something changed
+    pushHist();
     setDirty(true);
     setGrid(next);
     setError('');
@@ -263,9 +294,39 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
     setLocked(next);
   };
 
+  // Copy the selection block (or active cell) into the clip buffer.
+  const copySelection = () => {
+    const cells = selCells();
+    if (!cells.length || !grid) return;
+    const rs = cells.map(([r]) => r), cs = cells.map(([, c]) => c);
+    const r0 = Math.min(...rs), r1 = Math.max(...rs), c0 = Math.min(...cs), c1 = Math.max(...cs);
+    const z: number[][] = [];
+    for (let r = r0; r <= r1; r++) z.push(grid[r].slice(c0, c1 + 1));
+    setClip({ z, r: r0, c: c0 });
+    setError('Copied ' + z.length + '×' + (z[0]?.length || 0) + ' block');
+  };
+
+  // Paste the clip buffer at the active cell (or selection top-left).
+  const pasteClip = () => {
+    if (!clip || !active || !grid) return;
+    const r0 = active[0], c0 = active[1];
+    const next = grid.map((row) => row.slice());
+    clip.z.forEach((row, dr) => {
+      row.forEach((v, dc) => {
+        const rr = r0 + dr, cc = c0 + dc;
+        if (next[rr]?.[cc] !== undefined) next[rr][cc] = v;
+      });
+    });
+    pushHist();
+    setGrid(next);
+    setDirty(true);
+    setError('Pasted ' + clip.z.length + '×' + (clip.z[0]?.length || 0) + ' block');
+  };
+
   // Re-bin: replace the grid's axes + Z via ops.rebin (LibreTune RebinDialog).
   const applyRebin = (newXB: number[], newYB: number[], interpolateZ: boolean) => {
     if (!grid || !xBins.length || !yBins.length) return;
+    pushHist();
     const r = ops.rebin(xBins, yBins, grid, newXB, newYB, interpolateZ);
     setGrid(r.z);
     setXBins(r.xBins);
@@ -443,6 +504,13 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
                 onLock={onLock}
                 onClearSel={() => setSel(null)}
                 onRebin={() => setShowRebin(true)}
+                onUndo={undo}
+                onRedo={redo}
+                onCopy={copySelection}
+                onPaste={pasteClip}
+                canUndo={canUndo}
+                canRedo={canRedo}
+                hasClip={!!clip}
                 lockedCount={Object.keys(locked).length}
               />
               {showRebin && xBins.length > 0 && yBins.length > 0 && (
@@ -786,7 +854,7 @@ function CellToolbar({ value, onStep, onClear, xLabel, yLabel, xBin, yBin, row, 
 
 // Table operations toolbar — port of LibreTune's table editor operations.
 // Each op targets the current selection (or active cell when nothing selected).
-function TableOpsBar({ active, disabled, onSetEqual, onAddOffset, onScale, onInterpolate, onSmooth, onLock, onClearSel, onRebin, lockedCount, hasUnsaved }: {
+function TableOpsBar({ active, disabled, onSetEqual, onAddOffset, onScale, onInterpolate, onSmooth, onLock, onClearSel, onRebin, onUndo, onRedo, onCopy, onPaste, canUndo, canRedo, hasClip, lockedCount, hasUnsaved }: {
   active: boolean;
   disabled: boolean;
   hasUnsaved: boolean;
@@ -798,6 +866,13 @@ function TableOpsBar({ active, disabled, onSetEqual, onAddOffset, onScale, onInt
   onLock: () => void;
   onClearSel: () => void;
   onRebin: () => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  onCopy: () => void;
+  onPaste: () => void;
+  canUndo: boolean;
+  canRedo: boolean;
+  hasClip: boolean;
   lockedCount: number;
 }) {
   const [eq, setEq] = useState('1');
@@ -808,6 +883,12 @@ function TableOpsBar({ active, disabled, onSetEqual, onAddOffset, onScale, onInt
   return (
     <div className="opsBar">
       <span className="opHelp">Ops (untuk sel aktif / blok terpilih):</span>
+      <span className="opGroup">
+        <button className="opBtn" disabled={!canUndo} onClick={onUndo} title="Undo">↶</button>
+        <button className="opBtn" disabled={!canRedo} onClick={onRedo} title="Redo">↷</button>
+        <button className="opBtn" disabled={!active} onClick={onCopy} title="Copy selection">⧉ Copy</button>
+        <button className="opBtn" disabled={!active || !hasClip} onClick={onPaste} title="Paste at active cell">📋 Paste</button>
+      </span>
       <span className="opGroup">
         <span className="opHelp">Set</span>
         <input type="number" value={eq} onChange={(e) => setEq(e.target.value)} disabled={off_disabled} aria-label="set equal value" />
