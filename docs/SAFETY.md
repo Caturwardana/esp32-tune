@@ -18,6 +18,12 @@ Ini ECU mobil sungguhan. Hati-hati, dan pahami dulu sebelum dipakai di mobil.
 - **Burn** menulis ke **flash** (permanen sampai di-burn lagi). Selalu konfirmasi
   ganda — burn tidak bisa di-undo dari sini (restore manual dari backup).
 - Jika ragu, jangan burn; cukup uji di RAM dulu, stop mesin, putuskan.
+- Aturan yang sama berlaku untuk **settings (constants)**: di panel settings,
+  `Send` menulis ke RAM dulu, lalu `Burn` sendiri untuk menyimpan ke flash.
+- **Mode OFFLINE** di panel settings: kamu bisa mengubah nilai tanpa ESP32
+  (dibaca dari default INI); perubahan tersimpan sebagai **draft** dan baru
+  dikirim saat terhubung (tombol Send). Ini tetap perubahan nyata — jangan
+  berasumsi draft = tersimpan di ECU sebelum terlihat `● LIVE`.
 
 ## AutoTune
 
@@ -37,6 +43,20 @@ Ini ECU mobil sungguhan. Hati-hati, dan pahami dulu sebelum dipakai di mobil.
 - Rekam hanya untuk analisis; CSV tidak menulis ke ECU.
 - Row malformed di-drop dan dihitung — jangan abaikan kalau `malformed > 0`
   (indikasi serial tidak stabil).
+
+## Settings & Preferensi lokal
+
+- Preferensi lokal (`lt.theme` / `lt.units` / `lt.preset` / `lt.autocommit`)
+  hanya memengaruhi tampilan browser di HP — **bukan** pengaturan ECU.
+- `autocommit` dipakai untuk operasi lokal (snapshot/undo), bukan untuk
+  menulis ECU: tulis ke ECU tetap hanya via **Send**/**Burn** eksplisit.
+
+## Versi & Snapshots
+
+- Snapshot versi tune tersimpan di **IndexedDB browser HP** — lokal, bukan
+  backup terpusat. Hapus data situs / ganti HP berarti riwayat hilang.
+- Export JSON berkala untuk cadangan yang aman.
+
 
 ## Saat ragu
 

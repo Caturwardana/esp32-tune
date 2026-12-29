@@ -41,6 +41,10 @@
 3. Tekan **Connect** → WebSocket `ws://<ip>:8765` terhubung → dashboard, tabel,
    AutoTune, Datalog aktif.
 
+> Tanpa ESP32 pun tetap bisa **mencoba seluruh UI** lewat **mode demo** di
+> browser (`tune_url=demo` atau tombol Demo di header) — hub tiruan di
+> `web/src/lib/demoHub.ts` tanpa hardware.
+
 ## Development tanpa hardware
 
 ```bash
