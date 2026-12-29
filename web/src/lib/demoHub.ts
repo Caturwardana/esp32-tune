@@ -273,6 +273,8 @@ export class DemoHub {
         if (f.kind === 'scalar' || f.kind === 'bits') out.push(f);
       }
     }
+    // PcVariables (PC-computed locals, e.g. gaugeLimits fields).
+    for (const f of this.def.pcVars.values()) out.push(f);
     return out.filter((f) => !/^(pad|reserved|unused)/i.test(f.name)).slice(0, 400);
   }
 
@@ -296,21 +298,28 @@ export class DemoHub {
     const connected = this.state === 'connected';
     for (const f of fields) {
       if (wanted && !wanted.has(f.name)) continue;
+      if (f.isPcVariable) {
+        const d = this.def?.defaults.get(f.name)?.[0];
+        out[f.name] = d !== undefined ? d : (f.kind === 'bits' ? 0 : (f.lo || 0));
+        continue;
+      }
       const staged = this.offConst.get(f.name);
       if (staged !== undefined) { out[f.name] = staged; continue; }
       if (!connected) {
+        // INI defaultValue is in display units (mirrors LireTune returning it
+        // as-is offline) — never inverse-scaled.
         const d = this.def?.defaults.get(f.name)?.[0];
-        out[f.name] = f.kind === 'bits' ? (d ?? 0) : (d !== undefined ? (d - f.translate) / (f.scale || 1) : (f.lo || 0));
+        out[f.name] = d !== undefined ? d : (f.kind === 'bits' ? 0 : (f.lo || 0));
         continue;
       }
       try {
         const raw = (await this.readConstant(f.page, f.offset, f.type, 1, 0)) >>> 0;
         out[f.name] = f.kind === 'bits'
-          ? raw & (f.bitTo !== undefined ? ((1 << (f.bitTo - (f.bitFrom ?? 0) + 1)) - 1) : 1)
+          ? (raw >> (f.bitFrom ?? 0)) & (f.bitTo !== undefined ? ((1 << (f.bitTo - (f.bitFrom ?? 0) + 1)) - 1) : 1)
           : raw * f.scale + f.translate;
       } catch {
         const d = this.def?.defaults.get(f.name)?.[0];
-        out[f.name] = f.kind === 'bits' ? (d ?? 0) : (d !== undefined ? (d - f.translate) / (f.scale || 1) : (f.lo || 0));
+        out[f.name] = d !== undefined ? d : (f.kind === 'bits' ? 0 : (f.lo || 0));
       }
     }
     return out;
@@ -323,6 +332,7 @@ export class DemoHub {
     const connected = this.state === 'connected';
     for (const f of fields) {
       if (wanted && !wanted.has(f.name)) continue;
+      if (f.isPcVariable) continue; // read-only PC-computed locals: never written
       const v = vals[f.name];
       if (v === undefined) continue;
       const lo = f.lo || 0, hi = f.hi || 255;

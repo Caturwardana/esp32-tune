@@ -56,7 +56,8 @@ export default function SettingsPanel({ hub, dialogName, onError, onClose }: Pro
   }, [hub, dialogName]);
 
   const dialog = hub.def?.dialogs.get(dialogName);
-  const title = dialog?.title || dialogName || 'Settings';
+  const isHelpTopic = !dialog && /^help/i.test(dialogName);
+  const title = dialog?.title || (isHelpTopic ? 'Help' : dialogName) || 'Settings';
 
   const clamp = (f: IniField, x: number): number => {
     if (f.kind === 'bits' && f.bitLabels?.length) return Math.max(0, Math.min(f.bitLabels.length - 1, Math.round(x)));
@@ -97,6 +98,29 @@ export default function SettingsPanel({ hub, dialogName, onError, onClose }: Pro
   );
   const burnOnly = () => onError('Burn settings page(s) not exposed yet — pakai Send lalu tombol Burn tabel di halaman.');
 
+  const noFieldNote = () => {
+    if (isHelpTopic) {
+      return <span>Dokumentasi Speeduino tersedia di <i>wiki.speeduino.com</i>. Buka di browser.</span>;
+    }
+    if (dialog?.components?.length) {
+      // A dialog with only labels/notes (e.g. stm32cmd command buttons) —
+      // represented as a note instead of a native action the browser cannot run.
+      const notes = dialog.components
+        .filter((c) => c.type === 'Label' && c.text)
+        .map((c) => c.text!);
+      if (notes.length) {
+        return (
+          <span>
+            {notes.map((t) => <div key={t}>• {t}</div>)}
+            <em> (aksi native — tidak dijalankan di browser/HP)</em>
+          </span>
+        );
+      }
+      return 'Dialog berisi hanya panel/kontrol yang belum di-port di browser.';
+    }
+    return 'Tidak ada field untuk dialog ini.';
+  };
+
   return (
     <div className="settingsPanel">
       <div className="spHead">
@@ -118,25 +142,29 @@ export default function SettingsPanel({ hub, dialogName, onError, onClose }: Pro
       )}
       <div className="spGrid">
         {list.map((f) => (
-          <label key={f.name} className="spField">
-            <span className="spName" title={`${f.type} @${f.offset} · page ${f.page} · ${f.kind}`}>
+          <label key={f.name} className={`spField${f.isPcVariable ? ' ro' : ''}`}>
+            <span className="spName" title={`${f.type} @${f.offset} · page ${f.page} · ${f.kind}${f.isPcVariable ? ' · PC' : ''}`}>
               {labels[f.name] || f.name} <small>{f.units}</small>
             </span>
             {f.kind === 'bits' ? (
-              <select value={num(f.name, f)} onChange={(e) => set(f.name, +e.target.value)}>
+              <select value={num(f.name, f)} disabled={f.isPcVariable}
+                onChange={(e) => set(f.name, +e.target.value)}>
                 {(f.bitLabels?.length ? f.bitLabels : ['0', '1']).map((lab, i) => (
                   <option key={i} value={i}>{lab}</option>
                 ))}
               </select>
             ) : (
               <input type="number" step="any" value={num(f.name, f)}
+                disabled={f.isPcVariable}
                 onChange={(e) => set(f.name, +e.target.value)}
                 min={f.lo} max={f.hi} />
             )}
           </label>
         ))}
       </div>
-      {!list.length && <div className="dim" style={{ marginTop: 8 }}>Tidak ada field untuk dialog ini.</div>}
+      {!list.length && (
+        <div className="dim" style={{ marginTop: 8 }}>{noFieldNote()}</div>
+      )}
       <div className="actions stickyActions spActions">
         <button onClick={saveAll} disabled={busy || !dirty}>💾 Send ke ECU {dirty ? '' : '(bersih)'}</button>
         <button className="warn" onClick={burnOnly} disabled={busy}>🔥 Burn</button>

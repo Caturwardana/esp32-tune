@@ -7,8 +7,8 @@
 //   [OutputChannels] — realtime channel map
 //   #define / {expr} interpolation (basic numeric substitution)
 
-import { EcuDefinition, IniField, MenuNode, TYPE_SIZE, CurveRef, DialogRef, DialogComponent } from './iniUtils';
-import { parseNumber, splitTopLevel, stripComments, stripInline, unquote } from './iniUtils';
+import { EcuDefinition, IniField, MenuNode, TYPE_SIZE, CurveRef, DialogRef, DialogComponent, TableDef } from './iniUtils';
+import { parseNumber, splitTopLevel, splitSubTok, stripComments, stripInline, unquote } from './iniUtils';
 
 const STD_SPECIAL: Record<string, string> = {
   std_constants: 'Constants',
@@ -19,13 +19,15 @@ const STD_SPECIAL: Record<string, string> = {
 };
 
 // Parse one TunerStudio dialog component line from [UserDefined]:
-//   field    = "Label", name [, {vis}, {enable}]
-//   checkbox = "Label", name [, flipValue] [, {vis}, {enable}]
-//   slider   = "Label", name [, horizontal] [, {vis}, {enable}]
-//   panel    = panelName [, North|South|East|West|Center] [, {cond}]
-//   field    = "text"            (single quoted token -> plain Label)
+//   field           = "Label", name [, {vis}, {enable}]
+//   checkbox        = "Label", name [, flipValue] [, {vis}, {enable}]
+//   slider          = "Label", name [, horizontal] [, {vis}, {enable}]
+//   panel           = panelName [, North|South|East|West|Center] [, {cond}]
+//   field           = "text"            (single quoted token -> plain Label)
+//   displayOnlyField = !"Label", name   (read-only display; ignore the prefix)
+//   commandButton    = "Label", cmd     (ECU command button)
 function parseDialogComponent(line: string): DialogComponent | null {
-  const m = line.match(/^(field|checkbox|slider|panel)\s*=\s*(.+)$/i);
+  const m = line.match(/^(field|checkbox|slider|panel|displayOnlyField|commandButton)\s*=\s*(.+)$/i);
   if (!m) return null;
   const kind = m[1].toLowerCase();
   const parts = splitTopLevel(m[2]);
@@ -37,19 +39,28 @@ function parseDialogComponent(line: string): DialogComponent | null {
     return { type: 'Panel', name, position };
   }
 
-  const label = unquote(parts[0].trim());
-  const name = parts[1]?.trim().replace(/["']/g, '') || '';
-  if (kind === 'field') {
-    // single quoted token => label-only component
-    if (parts.length === 1) return { type: 'Label', text: label };
-    return { type: 'Field', label, name };
+  // `field = "#RPM"` / `field = !"text"` — label-only lines, with a leading
+  // decoration char (`#`, `!`, `*`) TunerStudio uses for heading / note rows.
+  const rawLabel = parts[0].trim();
+  const labelOnly = parts.length === 1;
+  const cleanLabel = unquote(rawLabel.replace(/^[#!*]/, '').trim());
+  if (labelOnly || cleanLabel.length === 0 || !parts[1]) {
+    return { type: 'Label', text: cleanLabel };
+  }
+
+  if (kind === 'field' || kind === 'displayonlyfield' || kind === 'commandbutton') {
+    const fname = parts[1]?.trim().replace(/["']/g, '') || '';
+    if (kind === 'commandbutton') return { type: 'Label', text: cleanLabel + ' (ECU command)' };
+    // displayOnlyField points at a constant (often a bits/pin field); treat it
+    // as a read-only Field so io_summary and friends can render.
+    return { type: 'Field', label: cleanLabel, name: fname, readOnly: kind === 'displayonlyfield' };
   }
   if (kind === 'checkbox') {
     const flip = parts.slice(2).some((p) => /^flipValue$/i.test(p.trim()));
-    return { type: 'Checkbox', label, name, flip_value: flip };
+    return { type: 'Checkbox', label: cleanLabel, name: parts[1]?.trim().replace(/["']/g, '') || '', flip_value: flip };
   }
   // slider
-  return { type: 'Slider', label, name };
+  return { type: 'Slider', label: cleanLabel, name: parts[1]?.trim().replace(/["']/g, '') || '' };
 }
 
 // Trade a literal token such as "\x30" into its byte value, or -1 if not a byte.
@@ -105,6 +116,8 @@ export function parseIni(text: string): EcuDefinition {
     curveRefs: new Map(),
     defaults: new Map(),
     dialogs: new Map(),
+    tableDefs: new Map(),
+    pcVars: new Map(),
   };
 
   // Track current page while parsing page blocks & standalone fields.
@@ -115,6 +128,8 @@ export function parseIni(text: string): EcuDefinition {
   let curCurve: CurveRef | null = null;
   // Current [UserDefined] dialog being built (null outside).
   let curDialog: DialogRef | null = null;
+  // Current [TableEditor] entry being built (null outside).
+  let curTable: TableDef | null = null;
 
   const defineValues: Record<string, string> = {};
   const addField = (page: number, field: IniField) => {
@@ -182,7 +197,11 @@ export function parseIni(text: string): EcuDefinition {
       const key = m[1].toLowerCase();
       const val = m[2].trim();
       let label: string | undefined, ref: string | undefined, cond: string | undefined, page: number | undefined;
-      const comma = splitTopLevel(val);
+      // Split on commas OR whitespace at top level: Speeduino ships several
+      // menu lines with no comma between target and label
+      // (`subMenu = dwelldMap "Dwell Map", {...}`). Comma-only splitting glued
+      // them into one token so those menu items opened nothing.
+      const comma = splitSubTok(val);
       // values: ref, "label", [page], {cond}
       ref = comma[0]?.trim() || '';
       // label can be at index 1, optionally with '&'
@@ -391,6 +410,11 @@ export function parseIni(text: string): EcuDefinition {
         curDialog = null;
         continue;
       }
+      // [TableEditor] holds 2D/3D table definitions (menu -> grid mapping).
+      if (section === 'TableEditor') {
+        curTable = null;
+        continue;
+      }
       continue;
     }
 
@@ -437,9 +461,45 @@ export function parseIni(text: string): EcuDefinition {
     // [Menu] body lines buffered for later parse
     if (inMenu) { menuLines.push(rawLine); continue; }
 
+    // [TableEditor] — TunerStudio table definitions (menu → grid mapping).
+    //   table = name, mapName, "Title", page
+    //     xBins = rpmBins, rpm
+    //     yBins = fuelLoadBins, fuelLoad
+    //     zBins = veTable
+    if (section === 'TableEditor') {
+      const tblMatch = clean.match(/^table\s*=\s*([^,]+)\s*,\s*([^,]+)\s*,\s*"([^"]+)"\s*(?:,\s*(.+))?$/i);
+      if (tblMatch) {
+        const name = tblMatch[1].trim();
+        const mapName = tblMatch[2].trim();
+        const title = tblMatch[3].trim();
+        const page = parseInt((tblMatch[4] || '').trim(), 10);
+        curTable = { name, mapName, title, page: isNaN(page) ? 0 : page };
+        def.tableDefs.set(mapName, curTable);
+        continue;
+      }
+      if (curTable) {
+        const binMatch = clean.match(/^(x|y)Bins\s*=\s*([^,]+?)\s*,\s*([^,]+)$/i);
+        if (binMatch) {
+          const binField = binMatch[2].trim();
+          const ch = binMatch[3].trim();
+          if (/^x/i.test(binMatch[1])) {
+            curTable.xBins = binField; curTable.xChannel = ch;
+          } else {
+            curTable.yBins = binField; curTable.yChannel = ch;
+          }
+          continue;
+        }
+        const zMatch = clean.match(/^zBins\s*=\s*([^,]+)$/i);
+        if (zMatch) { curTable.zBins = zMatch[1].trim(); continue; }
+        const xyMatch = clean.match(/^xyLabels\s*=\s*"([^"]*)"\s*,\s*"([^"]*)"\s*/i);
+        if (xyMatch) { curTable.xLabel = xyMatch[1]; curTable.yLabel = xyMatch[2]; continue; }
+      }
+      continue;
+    }
+
     // [UserDefined] — TunerStudio dialogs (field/checkbox/slider/panel/label).
     if (section === 'UserDefined') {
-      const dlg = clean.match(/^dialog\s*=\s*([A-Za-z_]\w*)\s*,\s*"([^"]*)"?\s*(.*)$/i);
+      const dlg = clean.match(/^dialog\s*=\s*([A-Za-z_]\w*)\s*(?:,\s*"([^"]*)"\s*(.*))?$/i);
       if (dlg) {
         curDialog = {
           name: dlg[1],
@@ -539,6 +599,49 @@ export function parseIni(text: string): EcuDefinition {
         // convert \$tsCanId -> 0x?? placeholder; here we just use the raw string
         return tk;
       });
+      continue;
+    }
+
+    // [PcVariables] — PC-computed locals (tsCanId, rpmwarn, …). Not stored on
+    // an ECU page; LibreTune marks them is_pc_variable and renders from the
+    // tune cache. We parse scalar/bits into allByName+pcVars so dialogs like
+    // gaugeLimits can list them; the settings panel shows them read-only.
+    if (section === 'PcVariables') {
+      const eq = clean.indexOf('=');
+      if (eq > 0) {
+        const name = clean.slice(0, eq).trim();
+        const value = clean.slice(eq + 1).trim();
+        const toks = splitTopLevel(stripComments(value));
+        if (toks[0] === 'scalar' && toks.length >= 4) {
+          const f: IniField = {
+            name, kind: 'scalar',
+            type: toks[1] || 'U08',
+            offset: 0, units: unquote(toks[2] || ''),
+            scale: parseNumber(toks[3] || '1'),
+            translate: parseNumber(toks[4] || '0'),
+            lo: parseNumber(toks[5] || '0'),
+            hi: parseNumber(toks[6] || '0'),
+            digits: parseNumber(toks[7] || '0'),
+            page: -1, isPcVariable: true,
+          };
+          def.allByName.set(name, f);
+          def.pcVars.set(name, f);
+        } else if (toks[0] === 'bits' && toks[1]) {
+          const range = (toks[2] || '[0:0]').replace(/[\[\]]/g, '').split(':');
+          const f: IniField = {
+            name, kind: 'bits',
+            type: toks[1] || 'U08',
+            offset: 0, units: '',
+            scale: 1, translate: 0, lo: 0, hi: 1, digits: 0,
+            bitFrom: parseInt(range[0], 10),
+            bitTo: parseInt(range[1] ?? range[0], 10),
+            bitLabels: toks.slice(3).map((s) => s.replace(/^[="\d]*|"$/g, '')).map((s) => s.trim()),
+            page: -1, isPcVariable: true,
+          };
+          def.allByName.set(name, f);
+          def.pcVars.set(name, f);
+        }
+      }
       continue;
     }
 

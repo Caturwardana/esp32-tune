@@ -27,6 +27,10 @@ export interface IniField {
   bitLabels?: string[];
   page: number;
   computedExpr?: string;  // for computed channels: {expr} -> expr
+  /** True for [PcVariables] entries — PC-computed/current-value locals, not
+   *  read back from an ECU page. LibreTune marks them `is_pc_variable` and
+   *  renders them from the tune cache. */
+  isPcVariable?: boolean;
 }
 
 export interface IniPage {
@@ -47,6 +51,7 @@ export interface DialogComponent {
   name?: string;          // constant name for Field/Checkbox/Slider; panel name for Panel
   position?: string;      // North/South/East/West/Center for Panel placement
   flip_value?: boolean;   // Checkbox: checked ⇄ 0 when true
+  readOnly?: boolean;     // displayOnlyField: shown read-only by TunerStudio
 }
 
 /** A parsed INI [UserDefined] dialog (name -> definition). */
@@ -55,6 +60,38 @@ export interface DialogRef {
   title: string;
   components: DialogComponent[];
   topicHelp?: string;
+}
+
+/**
+ * One `[TableEditor]` table entry (`table = name, mapName, "Title", page`
+ * plus nested xBins / yBins / zBins / xyLabels). Mirrors LibreTune's
+ * TableDefinition enough for menu→grid resolution: menus reference tables by
+ * their *map_name* (e.g. `veTable1Map`), the tuner edits the *zBins* array
+ * field. Keeping the source-of-truth mapping lets the web menu open exactly
+ * the same grids LibreTune opens — no more guessing from names.
+ */
+export interface TableDef {
+  /** TableDefinition.name (`veTable1Tbl`). */
+  name: string;
+  /** map_name — what [Menu] subMenu refs point at (`veTable1Map`). */
+  mapName: string;
+  /** "VE Table" — display title. */
+  title: string;
+  /** INI page the zBins array lives on. */
+  page: number;
+  /** xBins array field (e.g. `rpmBins`). */
+  xBins?: string;
+  /** yBins array field (e.g. `fuelLoadBins`). */
+  yBins?: string;
+  /** xBins output channel (e.g. `rpm`) — live cursor axis. */
+  xChannel?: string;
+  /** yBins output channel (e.g. `fuelLoad`). */
+  yChannel?: string;
+  /** zBins array field (e.g. `veTable`) — the grid the user edits. */
+  zBins?: string;
+  /** xyLabels = "X Label", "Y Label" */
+  xLabel?: string;
+  yLabel?: string;
 }
 
 /** One node in the INI [Menu] tree — mirrors LibreTune's SidebarNode. */
@@ -109,6 +146,11 @@ export interface EcuDefinition {
   /** INI [UserDefined] dialogs (name -> definition) — what settings menu
    *  items open, exactly like LibreTune's dialog system. */
   dialogs: Map<string, DialogRef>;
+  /** INI [TableEditor] entries keyed by map_name (`veTable1Map` → the
+   *  `veTable1Tbl` table + zBins grid field). Menus reference map_names. */
+  tableDefs: Map<string, TableDef>;
+  /** [PcVariables] constants (PC-computed locals; not ECU pages). */
+  pcVars: Map<string, IniField>;
 }
 
 export const TYPE_SIZE: Record<string, number> = {
@@ -152,6 +194,36 @@ export function splitTopLevel(s: string): string[] {
 
 export function unquote(s: string): string {
   return s.replace(/^"|"$/g, '').trim();
+}
+
+/**
+ * Split a value line at the top level on **commas OR whitespace** outside
+ * quotes/braces/brackets — mirrors LibreTune's `split_ini_line` +
+ * `split_on_bare_whitespace` used for menu lines (`subMenu = dwell_tblMap
+ * "Dwell Map", {useDwellMap}` has no comma between target and label, so
+ * comma-only splitting glued them into one token and broke those menu
+ * items). Quoted strings, `{...}` conditions and `[a:b]` ranges stay whole.
+ */
+export function splitSubTok(s: string): string[] {
+  const parts: string[] = [];
+  let cur = '';
+  let inStr = false;
+  let braces = 0;
+  let brackets = 0;
+  const flush = () => { if (cur.trim().length) parts.push(cur.trim()); cur = ''; };
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === '"') { inStr = !inStr; cur += ch; continue; }
+    if (inStr) { cur += ch; continue; }
+    if (ch === '{') { braces++; cur += ch; continue; }
+    if (ch === '}') { braces--; cur += ch; continue; }
+    if (ch === '[') { brackets++; cur += ch; continue; }
+    if (ch === ']') { brackets--; cur += ch; continue; }
+    if (braces <= 0 && brackets <= 0 && (ch === ',' || /\s/.test(ch))) { flush(); continue; }
+    cur += ch;
+  }
+  flush();
+  return parts;
 }
 
 // Strip a trailing inline comment (no string awareness needed for numbers).
@@ -208,10 +280,33 @@ export const MENU_REF_ALIASES: Record<string, string> = {
   warmup: 'warmup',
 };
 
-/** Resolve a [Menu] subMenu ref to an array field name (for editing), or null. */
-export function resolveMenuRef(ref: string, byName: Map<string, IniField>): string | null {
+/**
+ * Resolve a [Menu] subMenu ref to an array field name (for editing), or null.
+ * Order mirrors LibreTune's menu→grid resolution:
+ *   1. exact match in allByName (the ref may already be the zBins array),
+ *   2. a `[TableEditor]` map_name → zBins lookup (veTable1Map → veTable),
+ *   3. exact match by the table def's own name (veTable1Tbl → its zBins),
+ *   4. known Speeduino aliases (sparkTbl -> advTable1, ...),
+ *   5. strip common dialog suffixes,
+ *   6. case/fuzzy fallback.
+ */
+export function resolveMenuRef(
+  ref: string,
+  byName: Map<string, IniField>,
+  tableDefs?: Map<string, TableDef>,
+): string | null {
   const clean = ref.trim();
   if (byName.has(clean)) return clean;
+  if (tableDefs) {
+    // Menus reference tables by map_name; the tuner edits the zBins field.
+    const byZ = (d: TableDef) => (d.zBins && byName.has(d.zBins) ? d.zBins : null);
+    // try as map_name first, then as the table's own name
+    const asMap = tableDefs.get(clean);
+    if (asMap) { const z = byZ(asMap); if (z) return z; }
+    for (const d of tableDefs.values()) {
+      if (d.name === clean) { const z = byZ(d); if (z) return z; }
+    }
+  }
   const alias = MENU_REF_ALIASES[clean];
   if (alias && byName.has(alias)) return alias;
   // strip common dialog suffixes
@@ -282,6 +377,32 @@ export function resolveDialogFields(dialogName: string, def: EcuDefinition): { l
     }
   };
 
+  walk(dialogName);
+  return out;
+}
+
+/**
+ * Collect the [CurveEditor] curve IDs reachable from a dialog via
+ * `panel = <curve-ref>` chains (primePW → priming_pw_curve, pwmFan →
+ * pwm_fan_curve, idleAdvanceSettings → idle_advance_curve + iacClosedLoop).
+ * When a menu item opens such a dialog, LibreTune renders the embedded curve
+ * editors; on mobile we open the first curve directly.
+ */
+export function collectPanelCurves(dialogName: string, def: EcuDefinition): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const walk = (target: string): void => {
+    if (seen.has(target)) return;
+    seen.add(target);
+    const dialog = def.dialogs.get(target);
+    if (!dialog) return;
+    for (const comp of dialog.components) {
+      if (comp.type !== 'Panel') continue;
+      const c = def.curveRefs.get(comp.name || '');
+      if (c) { if (!out.includes(c.name)) out.push(c.name); continue; }
+      walk(comp.name || '');
+    }
+  };
   walk(dialogName);
   return out;
 }

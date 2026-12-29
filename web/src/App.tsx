@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { TuneHub, TableRef, RealtimeValues, TunableHub } from './lib/hub';
 import { DemoHub } from './lib/demoHub';
-import { EcuDefinition, IniField, resolveMenuRef, CurveRef } from './lib/iniUtils';
+import { EcuDefinition, IniField, resolveMenuRef, CurveRef, TableDef, collectPanelCurves, resolveDialogFields } from './lib/iniUtils';
 import AnalogGauge from './components/AnalogGauge';
 import AutoTunePanel from './components/AutoTunePanel';
 import DatalogPanel from './components/DatalogPanel';
@@ -731,7 +731,7 @@ function MenuTree({ def, onOpenTable, onOpenSpecial, onOpenCurve, activeName, al
 
   const go = (n: MenuNodeLike) => {
     if (n.type !== 'table' || !n.ref) return;
-    const tbl = resolveMenuItem(n.ref, nameLookup);
+    const tbl = resolveMenuItem(n.ref, nameLookup, def?.tableDefs);
     if (tbl) onOpenTable(tbl);
   };
   const render = (nodes: MenuNodeLike[], depth: number): ReactNode[] =>
@@ -749,7 +749,7 @@ function MenuTree({ def, onOpenTable, onOpenSpecial, onOpenCurve, activeName, al
           </li>
         );
       }
-      const tbl = n.type === 'table' && n.ref ? resolveMenuItem(n.ref, nameLookup) : null;
+      const tbl = n.type === 'table' && n.ref ? resolveMenuItem(n.ref, nameLookup, def?.tableDefs) : null;
       const isSpecial = n.type === 'special' || !!n.special;
       // 1D curve from [CurveEditor]: ref names the curve Y array.
       const crv = !tbl && n.type !== 'special' ? curveByName(n?.ref || '') : null;
@@ -757,8 +757,17 @@ function MenuTree({ def, onOpenTable, onOpenSpecial, onOpenCurve, activeName, al
       // table or curve, but a collection of scalar/bits constants. Can open
       // offline (INI defaults) — route it to the constants panel.
       const dialogRef = !tbl && !crv && !isSpecial && !!n.ref ? n.ref : null;
+      // A menu item whose target dialog is basically an embedded curve editor
+      // (primePW → priming_pw_curve, pwmFan → pwm_fan_curve): LibreTune
+      // renders the curve inside the dialog — open the curve editor directly.
+      const dlgCurve = dialogRef && def ? (() => {
+        const cs = collectPanelCurves(dialogRef, def);
+        return cs.length && !resolveDialogFields(dialogRef, def).length ? cs[0] : null;
+      })() : null;
+      const dlgCrv = dlgCurve ? curveByName(dlgCurve) : null;
+      const canOpen = !!(tbl || crv || dialogRef);
       return (
-        <li key={n.id} className={(tbl && activeName === tbl.field.name) || (crv && activeName === crv.name) ? 'on' : ''}>
+        <li key={n.id} className={(tbl && activeName === tbl.field.name) || ((crv || dlgCrv) && activeName === (crv || dlgCrv)?.name) ? 'on' : ''}>
           {isSpecial ? (
             <button onClick={() => onOpenSpecial(n.label, n.special || '')}
               title={'built-in: ' + (n.special || '')}>
@@ -767,14 +776,14 @@ function MenuTree({ def, onOpenTable, onOpenSpecial, onOpenCurve, activeName, al
             </button>
           ) : (
             <button
-              disabled={!tbl && !crv && !dialogRef}
-              title={tbl ? '' : (crv ? 'curve editor' : (dialogRef ? 'settings dialog (constants)' : 'dialog/panel (belum di-buka di mobile)'))}
-              onClick={() => { if (tbl) onOpenTable(tbl); else if (crv) onOpenCurve(crv); else if (dialogRef) onOpenSpecial(n.label, 'dialog:' + dialogRef); }}>
+              disabled={!canOpen}
+              title={tbl ? '' : ((crv || dlgCrv) ? 'curve editor' : (dialogRef ? 'settings dialog (constants)' : 'dialog/panel (belum di-buka di mobile)'))}
+              onClick={() => { if (tbl) onOpenTable(tbl); else if (crv) onOpenCurve(crv); else if (dlgCrv) onOpenCurve(dlgCrv); else if (dialogRef) onOpenSpecial(n.label, 'dialog:' + dialogRef); }}>
               {n.label}
               {tbl && <small>p{tbl.page} {tbl.field.shape?.join('x')}</small>}
-              {crv && <small className="dim">📈 curve</small>}
-              {dialogRef && !tbl && !crv && <small className="dim">⚙</small>}
-              {!tbl && !crv && !dialogRef && <small className="dim">·</small>}
+              {(crv || dlgCrv) && <small className="dim">📈 curve</small>}
+              {dialogRef && !tbl && !crv && !dlgCrv && <small className="dim">⚙</small>}
+              {!canOpen && <small className="dim">·</small>}
             </button>
           )}
         </li>
@@ -816,10 +825,11 @@ interface MenuNodeLike {
   children?: MenuNodeLike[];
 }
 
-function resolveMenuItem(ref: string, lookup: Map<string, TableRef>): TableRef | null {
+function resolveMenuItem(ref: string, lookup: Map<string, TableRef>, tableDefs?: Map<string, TableDef>): TableRef | null {
   if (lookup.has(ref)) return lookup.get(ref)!;
-  // shared INI resolution (aliases + suffix stripping + case fallback).
-  const resolved = resolveMenuRef(ref, lookup as Map<string, any>);
+  // shared INI resolution: [TableEditor] map_name → zBins, aliases, suffix
+  // stripping, case fallback.
+  const resolved = resolveMenuRef(ref, lookup as Map<string, any>, tableDefs);
   return resolved ? lookup.get(resolved) ?? null : null;
 }
 

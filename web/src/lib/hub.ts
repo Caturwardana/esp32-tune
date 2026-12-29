@@ -277,6 +277,8 @@ export class TuneHub implements TunableHub {
         if (f.kind === 'scalar' || f.kind === 'bits') out.push(f);
       }
     }
+    // PcVariables (PC-computed locals) also appear in dialogs like gaugeLimits.
+    for (const f of this.def.pcVars.values()) out.push(f);
     return out.filter((f) => !/^(pad|reserved|unused)/i.test(f.name)).slice(0, 400);
   }
 
@@ -326,33 +328,32 @@ export class TuneHub implements TunableHub {
   }
 
   async readConstantState(names?: string[]): Promise<Record<string, number>> {
-    const fields = this.listConstants();
     const wanted = names ? new Set(names) : null;
+    // PcVariables are PC-computed/current-value locals (LibreTune marks them
+    // is_pc_variable): they come from the INI defaults, never an ECU page.
+    const pcRead = (f: IniField): number | undefined => {
+      const d = this.def?.defaults.get(f.name)?.[0];
+      return d !== undefined ? d : (f.kind === 'bits' ? 0 : (f.lo || 0));
+    };
     const out: Record<string, number> = {};
-    const connected = this.isConnected();
-    for (const f of fields) {
+    for (const f of this.listConstants()) {
       if (wanted && !wanted.has(f.name)) continue;
+      if (f.isPcVariable) { out[f.name] = pcRead(f) ?? 0; continue; }
       // explicit offline value takes priority (user edited while disconnected)
       const staged = this.offConst.get(f.name);
       if (staged !== undefined) { out[f.name] = staged; continue; }
-      if (!connected) {
-        if (f.kind === 'bits') {
-          const d = this.def?.defaults.get(f.name)?.[0];
-          out[f.name] = d ?? 0;
-        } else {
-          const d = this.def?.defaults.get(f.name)?.[0];
-          if (d !== undefined) {
-            out[f.name] = (d - f.translate) / (f.scale || 1);
-          } else {
-            out[f.name] = (f.lo || 0);
-          }
-        }
+      if (!this.isConnected()) {
+        // INI defaultValue is stored in display units (LibreTune keeps it
+        // verbatim and get_constant_value returns it as-is offline), so a
+        // scalar's default is used directly — never inverse-scaled.
+        const d = this.def?.defaults.get(f.name)?.[0];
+        out[f.name] = d !== undefined ? d : (f.kind === 'bits' ? 0 : (f.lo || 0));
         continue;
       }
       try {
         const raw = (await this.readConstant(f.page, f.offset, f.type, 1, 0)) >>> 0;
         out[f.name] = f.kind === 'bits'
-          ? raw & (f.bitTo !== undefined ? ((1 << (f.bitTo - (f.bitFrom ?? 0) + 1)) - 1) : 1)
+          ? (raw >> (f.bitFrom ?? 0)) & (f.bitTo !== undefined ? ((1 << (f.bitTo - (f.bitFrom ?? 0) + 1)) - 1) : 1)
           : raw * f.scale + f.translate;
       } catch {
         /* unreadable -> leave as undefined (panel shows blank/0) */
@@ -362,11 +363,11 @@ export class TuneHub implements TunableHub {
   }
 
   async writeConstantState(vals: Record<string, number>, names?: string[]): Promise<boolean> {
-    const fields = this.listConstants();
     const wanted = names ? new Set(names) : null;
     let wrote = false;
-    for (const f of fields) {
+    for (const f of this.listConstants()) {
       if (wanted && !wanted.has(f.name)) continue;
+      if (f.isPcVariable) continue; // read-only PC-computed locals: never written
       const v = vals[f.name];
       if (v === undefined) continue;
       if (!this.isConnected()) {
