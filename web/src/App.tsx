@@ -5,7 +5,13 @@ import { EcuDefinition, IniField, resolveMenuRef } from './lib/iniUtils';
 import AnalogGauge from './components/AnalogGauge';
 import AutoTunePanel from './components/AutoTunePanel';
 import DatalogPanel from './components/DatalogPanel';
+import { displayChannel, type UnitPref } from './lib/units';
+import * as ops from './lib/tableOps';
+import './theme.css';
 import './App.css';
+
+// Available display themes (tokens in theme.css, data-theme on <html>).
+const THEMES = ['midnight', 'dark', 'carbon', 'nord', 'dracula', 'light'] as const;
 
 // WebSocket URL: same host as page, port 8765 (the ESP32 bridge).
 const WS_URL = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.hostname}:8765`;
@@ -95,9 +101,25 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
   const [dirty, setDirty] = useState(false);
   const [follow, setFollow] = useState(true);
   const [active, setActive] = useState<[number, number] | null>(null); // [row, col] active cell
+  // Table operations (LibreTune table editor): a selected block of cells +
+  // the active cell. `sel` holds a rectangular range as [[r0,c0],[r1,c1]].
+  const [sel, setSel] = useState<[number, number][] | null>(null);
+  const [locked, setLocked] = useState<Record<string, boolean>>({}); // "r,c" -> locked
   const realtimeRef = useRef<RealtimeValues | null>(null);
   const gridRef = useRef<number[][]>([]);
   gridRef.current = grid;
+
+  // Theme + unit prefs (persisted like LibreTune settings).
+  const [theme, setTheme] = useState<string>(() => localStorage.getItem('lt.theme') || 'midnight');
+  const [unitPref, setUnitPref] = useState<UnitPref>(() =>
+    (localStorage.getItem('lt.units') as UnitPref) || 'metric');
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem('lt.theme', theme);
+  }, [theme]);
+  useEffect(() => {
+    localStorage.setItem('lt.units', unitPref);
+  }, [unitPref]);
 
   useEffect(() => {
     const h = new TuneHub({ wsUrl: WS_URL, defaultIniUrl: iniUrl });
@@ -152,6 +174,8 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
     setBusy(true);
     setDirty(false);
     setActive(null);
+    setSel(null);
+    setLocked({});
     try {
       const g = await hub!.readTableGrid(t);
       setGrid(g);
@@ -194,6 +218,48 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
     if (!grid) return;
     setGrid(grid.map((row, ri) => (ri === r ? row.map((v, ci) => (ci === c ? value : v)) : row)));
     setDirty(true);
+  };
+
+  // ---- Table operations (LibreTune table editor surface) ----
+  // A selection is a rectangle [[minR, minC],[maxR, maxC]] in grid coords.
+  // Ops apply to the rectangle (or to the active cell when no rectangle).
+  const selCells = (): ops.Cell[] => {
+    if (!sel) return active ? [active] : [];
+    const [a, b] = sel;
+    const out: ops.Cell[] = [];
+    for (let r = a[0]; r <= b[0]; r++) for (let c = a[1]; c <= b[1]; c++) out.push([r, c]);
+    return out;
+  };
+  const applyOp = (fn: (g: number[][]) => number[][], label: string) => {
+    if (!grid) return;
+    const cells = selCells();
+    if (!cells.length) return;
+    const next = fn(grid);
+    // bump dirty only if something changed
+    setDirty(true);
+    setGrid(next);
+    setError('');
+  };
+  const opSetEqual = (v: number) =>
+    applyOp((g) => ops.setEqual(g, selCells(), v), 'setEqual');
+  const opAddOffset = (v: number) =>
+    applyOp((g) => ops.addOffset(g, selCells(), v), 'addOffset');
+  const opScale = (v: number) =>
+    applyOp((g) => ops.scale(g, selCells(), v), 'scale');
+  const opInterpolate = () =>
+    applyOp((g) => ops.interpolate(g, selCells()), 'interpolate');
+  const opSmooth = (v: number) =>
+    applyOp((g) => ops.smooth(g, selCells(), v), 'smooth');
+
+  const opLock = () => {
+    if (!sel && !active) return;
+    const cells = selCells();
+    const next = { ...locked };
+    // toggle based on the first cell's current lock state
+    const first = cells[0];
+    const wasLocked = !!next[`${first[0]},${first[1]}`];
+    for (const [r, c] of cells) next[`${r},${c}`] = !wasLocked;
+    setLocked(next);
   };
 
   // apply send/burn marks clean if the write succeeded
@@ -250,6 +316,15 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
       <header>
         <h1>⚡ LibreTune Mobile</h1>
         <span className={state === 'connected' ? 'chip ok' : 'chip'}>{state || 'idle'}</span>
+        <select className="menuBtn" title="Theme"
+          value={theme} onChange={(e) => setTheme(e.target.value)}>
+          {THEMES.map((t) => <option key={t} value={t}>{t}</option>)}
+        </select>
+        <select className="menuBtn" title="Units"
+          value={unitPref} onChange={(e) => setUnitPref(e.target.value as UnitPref)}>
+          <option value="metric">Metric (°C/kPa/AFR)</option>
+          <option value="imperial">Imperial (°F/psi/λ)</option>
+        </select>
         <span className="ini">{iniStatus}</span>
       </header>
 
@@ -276,14 +351,21 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
         <div className="dashboard">
           <AnalogGauge label="RPM" value={rt('rpm')} min={0} max={8500} unit="rpm"
             color="#ff6a5e" redline={7000} size={150} big digits={0} />
-          <AnalogGauge label="MAP" value={rt('map')} min={0} max={250} unit={def?.allByName.get('map')?.units || 'kPa'}
+          <AnalogGauge label="MAP" value={rt('map')} min={0} max={250} unit={displayChannel('map', 1, unitPref).unit || 'kPa'}
             color="#58a6ff" size={110} digits={0} />
-          <AnalogGauge label="COOL" value={rt('coolant')} min={-40} max={160} unit="°C"
-            color="#3fb950" warningHigh={110} size={110} digits={0} />
-          <AnalogGauge label="IAT" value={rt('iat')} min={-40} max={160} unit="°C"
+          <AnalogGauge label="COOL" value={rt('coolant')} min={unitPref === 'imperial' ? -40 : -40}
+            max={unitPref === 'imperial' ? 320 : 160} unit={displayChannel('coolant', 1, unitPref).unit || '°C'}
+            color="#3fb950" warningHigh={unitPref === 'imperial' ? 230 : 110} size={110} digits={0} />
+          <AnalogGauge label="IAT" value={rt('iat')} min={-40}
+            max={unitPref === 'imperial' ? 320 : 160} unit={displayChannel('iat', 1, unitPref).unit || '°C'}
             color="#d29922" size={110} digits={0} />
-          <AnalogGauge label="AFR" value={rt('afr')} min={8} max={20} unit="AFR"
-            color="#bc8cff" warningLow={11} warningHigh={16} size={110} digits={2} />
+          <AnalogGauge label="AFR" value={unitPref === 'imperial' ? (rt('afr') / 14.7) : rt('afr')}
+            min={unitPref === 'imperial' ? 0.55 : 8} max={unitPref === 'imperial' ? 1.36 : 20}
+            unit={displayChannel('afr', 1, unitPref).unit || 'AFR'}
+            color="#bc8cff"
+            warningLow={unitPref === 'imperial' ? 0.75 : 11}
+            warningHigh={unitPref === 'imperial' ? 1.09 : 16}
+            size={110} digits={2} />
         </div>
       )}
 
@@ -329,6 +411,22 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
                   def?.allByName.has('fuelLoad') ? 'fuelLoad' : 'map')}
                 onSelect={(r, c) => setActive([r, c])}
                 active={active}
+                sel={sel}
+                locked={locked}
+                onSelChange={setSel}
+              />
+              <TableOpsBar
+                active={!!active || !!sel}
+                hasUnsaved={dirty}
+                disabled={!grid.length}
+                onSetEqual={opSetEqual}
+                onAddOffset={opAddOffset}
+                onScale={opScale}
+                onInterpolate={opInterpolate}
+                onSmooth={opSmooth}
+                onLock={opLock}
+                onClearSel={() => setSel(null)}
+                lockedCount={Object.keys(locked).length}
               />
               {active && (
                 <CellToolbar
@@ -362,16 +460,33 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
             <div className="channels">
               <h3>Realtime Channels</h3>
               <div className="channelGrid">
-                {channelNames.slice(0, 36).map((c) => (
-                  <div className="chan" key={c}>
-                    <span className="k">{c}</span>
-                    <span className="v">{formatVal(realtime[c])}</span>
-                  </div>
-                ))}
+                {channelNames.slice(0, 36).map((c) => {
+                  const raw = realtime[c];
+                  const num = typeof raw === 'number' && isFinite(raw) ? raw : NaN;
+                  const d = isFinite(num) ? displayChannel(c, num, unitPref) : null;
+                  return (
+                    <div className="chan" key={c}>
+                      <span className="k">{c}{d?.unit ? ` [${d.unit}]` : ''}</span>
+                      <span className="v">{d ? num2str(d.v) : formatVal(raw)}</span>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}
         </section>
+      </div>
+
+      {/* Status bar — LibreTune bottom chrome (live values + dirty state) */}
+      <div className="statusbar">
+        <span className="sbItem sbLive">● {state === 'connected' ? 'LIVE' : state || 'idle'}</span>
+        <span className="sbItem">RPM {num2str(rt('rpm'))}</span>
+        <span className="sbItem">MAP {num2str(rt('map'))} {
+          displayChannel('map', 1, unitPref).unit || 'kPa'}</span>
+        <span className="sbItem">AFR {num2str(rt('afr'))}</span>
+        <span className="sbItem">CLT {num2str(rt('coolant'))}</span>
+        {dirty && <span className="sbItem" style={{ color: 'var(--warning, #d29922)' }}>⚠ unsaved</span>}
+        <span className="sbRight sbItem">libretune-mobile</span>
       </div>
 
       {showAutotune && hub && (
@@ -507,7 +622,7 @@ function formatVal(v: any): string {
   return String(v ?? '—');
 }
 
-function TableGrid({ grid, onCell, field, xLabels, yLabels, follow, lp, onSelect, xBins, yBins, active }: {
+function TableGrid({ grid, onCell, field, xLabels, yLabels, follow, lp, onSelect, xBins, yBins, active, sel, locked, onSelChange }: {
   grid: number[][];
   onCell: (r: number, c: number, v: number) => void;
   field: IniField;
@@ -519,6 +634,9 @@ function TableGrid({ grid, onCell, field, xLabels, yLabels, follow, lp, onSelect
   xBins: number[];
   yBins: number[];
   active: [number, number] | null;
+  sel: [number, number][] | null;
+  locked: Record<string, boolean>;
+  onSelChange: (s: [number, number][] | null) => void;
 }) {
   if (!grid.length) return <div className="dim">Empty table (buka lewat modus nyata/demo)</div>;
   const cols = grid[0]?.length || 0;
@@ -529,17 +647,48 @@ function TableGrid({ grid, onCell, field, xLabels, yLabels, follow, lp, onSelect
   if (!isFinite(lo) || !isFinite(hi)) { lo = 0; hi = 1; }
   if (lo === hi) hi = lo + 1;
 
-  const cellAt = (r: number, c: number) => (
-    <td key={c}
-      className={`cell${active && active[0] === r && active[1] === c ? ' active' : ''}`}
-      style={{ background: valueHeat(grid[r][c], lo, hi) || 'transparent' }}
-      onClick={() => onSelect(r, c)}>
-      {num2str(grid[r][c])}
-    </td>
-  );
+  // drag/touch selection: track the drag anchor + current cell
+  const selAnchor = useRef<[number, number] | null>(null);
+  const rectOf = (r0: number, c0: number, r1: number, c1: number): [number, number][] =>
+    [[Math.min(r0, r1), Math.min(c0, c1)], [Math.max(r0, r1), Math.max(c0, c1)]] as [number, number][];
+  const normSel = (s: [number, number][]): [number, number][] => {
+    if (!s || s.length < 2) return s;
+    return rectOf(s[0][0], s[0][1], s[1][0], s[1][1]);
+  };
+  const inSel = (r: number, c: number) => {
+    if (!sel) return false;
+    if (sel.length === 1) return sel[0][0] === r && sel[0][1] === c;
+    return r >= sel[0][0] && r <= sel[1][0] && c >= sel[0][1] && c <= sel[1][1];
+  };
+  const cellAt = (r: number, c: number) => {
+    const key = `${r},${c}`;
+    const isActive = active && active[0] === r && active[1] === c;
+    const isSel = inSel(r, c);
+    const isLocked = !!locked[key];
+    return (
+      <td key={c}
+        className={`cell${isActive ? ' active' : ''}${isSel ? ' sel' : ''}${isLocked ? ' locked' : ''}`}
+        style={{ background: valueHeat(grid[r][c], lo, hi) || 'transparent' }}
+        onPointerDown={(e) => {
+          e.preventDefault();
+          onSelect(r, c);
+          selAnchor.current = [r, c];
+          onSelChange([[r, c], [r, c]]);
+        }}
+        onPointerEnter={() => {
+          if (selAnchor.current) {
+            const [r0, c0] = selAnchor.current;
+            onSelChange(rectOf(r0, c0, r, c));
+          }
+        }}
+        onClick={() => onSelect(r, c)}>
+        {num2str(grid[r][c])}
+      </td>
+    );
+  };
 
   return (
-    <div className="tableWrap">
+    <div className="tableWrap" onPointerUp={() => { selAnchor.current = null; }}>
       <table className="tbl">
         <thead>
           <tr>
@@ -569,15 +718,14 @@ function TableGrid({ grid, onCell, field, xLabels, yLabels, follow, lp, onSelect
         </div>
       )}
       <div className="axisHint">
-        <span>Ketuk sel untuk edit. Warna = nilai (biru rendah → merah tinggi).</span>
+        <span>Ketuk sel untuk edit. Seret untuk blok. Warna = nilai (biru rendah → merah tinggi).</span>
       </div>
     </div>
   );
 }
 
 // Floating mobile stepper toolbar for the active cell (no popup dialog).
-function CellToolbar({ value, onStep, onClear, xLabel, yLabel, xBin, yBin, row, col, units }: {
-  value: number;
+function CellToolbar({ value, onStep, onClear, xLabel, yLabel, xBin, yBin, row, col, units }: {  value: number;
   onStep: (d: number) => void;
   onClear: () => void;
   xLabel: string;
@@ -605,6 +753,59 @@ function CellToolbar({ value, onStep, onClear, xLabel, yLabel, xBin, yBin, row, 
         <button onClick={() => onStep(0.5)}>+.5</button>
         <button onClick={() => onStep(1)}>+1</button>
       </div>
+    </div>
+  );
+}
+
+// Table operations toolbar — port of LibreTune's table editor operations.
+// Each op targets the current selection (or active cell when nothing selected).
+function TableOpsBar({ active, disabled, onSetEqual, onAddOffset, onScale, onInterpolate, onSmooth, onLock, onClearSel, lockedCount, hasUnsaved }: {
+  active: boolean;
+  disabled: boolean;
+  hasUnsaved: boolean;
+  onSetEqual: (v: number) => void;
+  onAddOffset: (v: number) => void;
+  onScale: (v: number) => void;
+  onInterpolate: () => void;
+  onSmooth: (v: number) => void;
+  onLock: () => void;
+  onClearSel: () => void;
+  lockedCount: number;
+}) {
+  const [eq, setEq] = useState('1');
+  const [off, setOff] = useState('1');
+  const [fac, setFac] = useState('1');
+  const [smo, setSmo] = useState('1');
+  const off_disabled = disabled || !active;
+  return (
+    <div className="opsBar">
+      <span className="opHelp">Ops (untuk sel aktif / blok terpilih):</span>
+      <span className="opGroup">
+        <span className="opHelp">Set</span>
+        <input type="number" value={eq} onChange={(e) => setEq(e.target.value)} disabled={off_disabled} aria-label="set equal value" />
+        <button className="opBtn" disabled={off_disabled} onClick={() => onSetEqual(+(eq || '0'))}>⚖ =</button>
+      </span>
+      <span className="opGroup">
+        <span className="opHelp">+/−</span>
+        <input type="number" value={off} onChange={(e) => setOff(e.target.value)} disabled={off_disabled} aria-label="offset" />
+        <button className="opBtn" disabled={off_disabled} onClick={() => onAddOffset(+(off || '0'))}>±</button>
+      </span>
+      <span className="opGroup">
+        <span className="opHelp">Scale</span>
+        <input type="number" value={fac} onChange={(e) => setFac(e.target.value)} disabled={off_disabled} aria-label="scale factor" />
+        <button className="opBtn" disabled={off_disabled} onClick={() => onScale(+(fac || '1'))}>×</button>
+      </span>
+      <span className="opGroup">
+        <span className="opHelp">Smooth</span>
+        <input type="number" value={smo} min={0.1} step={0.1} onChange={(e) => setSmo(e.target.value)} disabled={off_disabled} aria-label="smooth factor" />
+        <button className="opBtn" disabled={off_disabled} onClick={() => onSmooth(+(smo || '1'))}>S</button>
+      </span>
+      <button className="opBtn" disabled={off_disabled} onClick={onInterpolate} title="Interpolate (bilinear)">⎍ Interp</button>
+      <button className="opBtn" disabled={!active && lockedCount === 0} onClick={onLock} title="Lock/unlock selected cells">
+        {lockedCount ? `🔓 Unlock (${lockedCount})` : active ? '🔒 Lock' : '🔒 Lock'}
+      </button>
+      <button className="opBtn" disabled={!active && lockedCount === 0} onClick={onClearSel}>✕ Sel</button>
+      {hasUnsaved && <span className="opHelp" style={{ color: 'var(--warning, #d29922)' }}>⚠ belum dikirim</span>}
     </div>
   );
 }

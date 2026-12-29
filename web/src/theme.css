@@ -1,0 +1,168 @@
+/* LibreTune Theme System — web/mobile port of libretune-app variables.css.
+   [data-theme] on <html> selects the theme (default: midnight). */
+:root {
+  --font-sans: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, Consolas, 'Courier New', monospace;
+  --space-1: 2px; --space-2: 4px; --space-3: 6px; --space-4: 8px; --space-5: 12px;
+  --space-6: 16px; --space-7: 20px; --space-8: 24px;
+  --radius-sm: 2px; --radius-md: 3px; --radius-lg: 4px;
+  --shadow-sm: 0 1px 2px rgba(0,0,0,.3);
+  --shadow-md: 0 2px 4px rgba(0,0,0,.4);
+  --shadow-lg: 0 4px 8px rgba(0,0,0,.5);
+  --shadow-dropdown: 0 4px 12px rgba(0,0,0,.6);
+  --transition-fast: .1s ease; --transition-normal: .2s ease; --transition-slow: .3s ease;
+  --heatmap-stop-0: #0000ff; --heatmap-stop-1: #00ffff;
+  --heatmap-stop-2: #00ff00; --heatmap-stop-3: #ffff00;
+  --heatmap-stop-4: #ff8000; --heatmap-stop-5: #ff0000;
+  --cursor-live: #00ff00; --cursor-trail: #ffcc00;
+  --cursor-selected: #ff0000; --cursor-active: #0088ff;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-app: #1a1a1a; --bg-surface: #242424; --bg-elevated: #2d2d2d;
+  --bg-input: #2a2a2a; --bg-hover: #383838; --bg-active: #424242;
+  --bg-selected: #0d47a1; --bg-dashboard: #000000;
+  --bg-menubar: #2d2d2d; --bg-toolbar: #262626; --bg-statusbar: #1e1e1e;
+  --bg-sidebar: #1e1e1e; --bg-tab: #2a2a2a; --bg-tab-active: #1e1e1e;
+  --text-primary: #e8e8e8; --text-secondary: #b0b0b0; --text-muted: #909090;
+  --text-disabled: #606060; --text-inverse: #1a1a1a; --text-link: #64b5f6;
+  --border-default: #555; --border-subtle: #444; --border-strong: #666; --border-focus: #1976d2;
+  --primary: #1976d2; --primary-hover: #1e88e5; --primary-active: #1565c0;
+  --accent: #ff9800; --accent-hover: #ffa726;
+  --success: #4caf50; --warning: #ff9800; --error: #f44336; --info: #2196f3;
+  --gauge-bg: #000; --gauge-face: #1a1a1a; --gauge-bezel: #333;
+  --gauge-needle: #00ff00; --gauge-needle-shadow: rgba(0,255,0,.3);
+  --gauge-text: #fff; --gauge-tick: #808080; --gauge-tick-major: #c0c0c0;
+  --gauge-warning: #ffff00; --gauge-critical: #f00; --gauge-normal: #0f0;
+  --table-bg: #1e1e1e; --table-header-bg: #2a2a2a; --table-cell-bg: #252525;
+  --table-cell-hover: #333; --table-cell-selected: #0d47a1; --table-cell-editing: #1565c0;
+  --table-axis-bg: #2d2d2d; --table-grid-line: #383838;
+  --value-richer: #2196f3; --value-leaner: #f44336; --value-unchanged: #808080;
+  --heatmap-stop-0: #0000ff; --heatmap-stop-1: #00ffff; --heatmap-stop-2: #00ff00;
+  --heatmap-stop-3: #ffff00; --heatmap-stop-4: #ff8000; --heatmap-stop-5: #ff0000;
+  --trail-color: #1976d2; --trail-dot: #64b5f6;
+  --scrollbar-track: #1e1e1e; --scrollbar-thumb: #404040; --scrollbar-thumb-hover: #505050;
+}
+
+[data-theme="midnight"] {
+  color-scheme: dark;
+  --bg-app: #0a0e14; --bg-surface: #0d1117; --bg-elevated: #161b22;
+  --bg-input: #161b22; --bg-hover: #21262d; --bg-active: #30363d;
+  --bg-selected: #1f6feb; --bg-dashboard: #000000;
+  --bg-menubar: #161b22; --bg-toolbar: #0d1117; --bg-statusbar: #0d1117;
+  --bg-sidebar: #0d1117; --bg-tab: #161b22; --bg-tab-active: #0d1117;
+  --text-primary: #d1d9e0; --text-secondary: #9ca6b0; --text-muted: #8b949e;
+  --text-disabled: #586069; --text-inverse: #0a0e14; --text-link: #58a6ff;
+  --border-default: #484f58; --border-subtle: #3a4048; --border-strong: #586069; --border-focus: #58a6ff;
+  --primary: #238636; --primary-hover: #2ea043; --primary-active: #1a7f37;
+  --accent: #f78166; --accent-hover: #ff9580;
+  --success: #238636; --warning: #d29922; --error: #f85149; --info: #58a6ff;
+  --gauge-bg: #000; --gauge-face: #0d1117; --gauge-bezel: #30363d;
+  --gauge-needle: #3fb950; --gauge-text: #c9d1d9;
+  --gauge-warning: #d29922; --gauge-critical: #f85149; --gauge-normal: #3fb950;
+  --table-bg: #0d1117; --table-header-bg: #161b22; --table-cell-bg: #0d1117;
+  --table-cell-hover: #21262d; --table-cell-selected: #1f6feb; --table-axis-bg: #161b22;
+  --table-grid-line: #21262d;
+  --value-richer: #58a6ff; --value-leaner: #f85149;
+  --heatmap-stop-0: #1f6feb; --heatmap-stop-1: #3fb950; --heatmap-stop-2: #56d364;
+  --heatmap-stop-3: #d29922; --heatmap-stop-4: #db6d28; --heatmap-stop-5: #f85149;
+  --scrollbar-track: #0d1117; --scrollbar-thumb: #30363d; --scrollbar-thumb-hover: #484f58;
+}
+
+[data-theme="carbon"] {
+  color-scheme: dark;
+  --bg-app: #000; --bg-surface: #161616; --bg-elevated: #262626;
+  --bg-input: #2a2a2a; --bg-hover: #3a3a3a; --bg-active: #525252;
+  --bg-selected: #0f62fe; --bg-dashboard: #000;
+  --bg-menubar: #161616; --bg-toolbar: #262626; --bg-statusbar: #161616; --bg-sidebar: #161616;
+  --bg-tab: #262626; --bg-tab-active: #161616;
+  --text-primary: #f4f4f4; --text-secondary: #d0d0d0; --text-muted: #a8a8a8;
+  --text-disabled: #606060; --text-inverse: #161616; --text-link: #78a9ff;
+  --border-default: #525252; --border-subtle: #424242; --border-strong: #6f6f6f; --border-focus: #0f62fe;
+  --primary: #0f62fe; --primary-hover: #0353e9; --primary-active: #002d9c;
+  --accent: #ff832b; --accent-hover: #eb6200;
+  --success: #42be65; --warning: #f1c21b; --error: #fa4d56; --info: #4589ff;
+  --gauge-bg: #000; --gauge-face: #161616; --gauge-bezel: #393939;
+  --gauge-needle: #42be65; --gauge-text: #f4f4f4;
+  --gauge-warning: #f1c21b; --gauge-critical: #fa4d56; --gauge-normal: #42be65;
+  --table-bg: #161616; --table-header-bg: #262626; --table-cell-bg: #161616;
+  --table-cell-hover: #353535; --table-cell-selected: #0f62fe; --table-axis-bg: #262626;
+  --table-grid-line: #393939;
+  --heatmap-stop-0: #4589ff; --heatmap-stop-1: #33b1ff; --heatmap-stop-2: #42be65;
+  --heatmap-stop-3: #f1c21b; --heatmap-stop-4: #ff832b; --heatmap-stop-5: #fa4d56;
+  --scrollbar-track: #161616; --scrollbar-thumb: #393939; --scrollbar-thumb-hover: #525252;
+}
+
+[data-theme="nord"] {
+  color-scheme: dark;
+  --bg-app: #2e3440; --bg-surface: #3b4252; --bg-elevated: #434c5e;
+  --bg-input: #2e3440; --bg-hover: #4c566a; --bg-active: #5e6a7a;
+  --bg-selected: #5e81ac; --bg-dashboard: #242933;
+  --bg-menubar: #3b4252; --bg-toolbar: #2e3440; --bg-statusbar: #2e3440; --bg-sidebar: #2e3440;
+  --bg-tab: #3b4252; --bg-tab-active: #2e3440;
+  --text-primary: #eceff4; --text-secondary: #e5e9f0; --text-muted: #d8dee9;
+  --text-disabled: #4c566a; --text-inverse: #2e3440; --text-link: #88c0d0;
+  --border-default: #4c566a; --border-subtle: #3b4252; --border-strong: #5e6a7a; --border-focus: #88c0d0;
+  --primary: #88c0d0; --primary-hover: #8fbcbb; --primary-active: #81a1c1;
+  --accent: #bf616a; --accent-hover: #d08770;
+  --success: #a3be8c; --warning: #ebcb8b; --error: #bf616a; --info: #81a1c1;
+  --gauge-bg: #242933; --gauge-face: #2e3440; --gauge-bezel: #4c566a;
+  --gauge-needle: #a3be8c; --gauge-text: #eceff4;
+  --gauge-warning: #ebcb8b; --gauge-critical: #bf616a; --gauge-normal: #a3be8c;
+  --table-bg: #2e3440; --table-header-bg: #3b4252; --table-cell-bg: #2e3440;
+  --table-cell-hover: #4c566a; --table-cell-selected: #5e81ac; --table-axis-bg: #3b4252;
+  --table-grid-line: #4c566a;
+  --heatmap-stop-0: #5e81ac; --heatmap-stop-1: #88c0d0; --heatmap-stop-2: #a3be8c;
+  --heatmap-stop-3: #ebcb8b; --heatmap-stop-4: #d08770; --heatmap-stop-5: #bf616a;
+  --scrollbar-track: #2e3440; --scrollbar-thumb: #4c566a; --scrollbar-thumb-hover: #5e6a7a;
+}
+
+[data-theme="dracula"] {
+  color-scheme: dark;
+  --bg-app: #282a36; --bg-surface: #343746; --bg-elevated: #3e4154;
+  --bg-input: #21222c; --bg-hover: #44475a; --bg-active: #555866;
+  --bg-selected: #bd93f9; --bg-dashboard: #1e1f29;
+  --bg-menubar: #343746; --bg-toolbar: #282a36; --bg-statusbar: #21222c; --bg-sidebar: #21222c;
+  --bg-tab: #343746; --bg-tab-active: #282a36;
+  --text-primary: #f8f8f2; --text-secondary: #dcdcdc; --text-muted: #6272a4;
+  --text-disabled: #44475a; --text-inverse: #282a36; --text-link: #8be9fd;
+  --border-default: #44475a; --border-subtle: #343746; --border-strong: #555866; --border-focus: #bd93f9;
+  --primary: #bd93f9; --primary-hover: #caa4ff; --primary-active: #a67eea;
+  --accent: #ff79c6; --accent-hover: #ff92d0;
+  --success: #50fa7b; --warning: #ffb86c; --error: #ff5555; --info: #8be9fd;
+  --gauge-bg: #1e1f29; --gauge-face: #282a36; --gauge-bezel: #44475a;
+  --gauge-needle: #50fa7b; --gauge-text: #f8f8f2;
+  --gauge-warning: #ffb86c; --gauge-critical: #ff5555; --gauge-normal: #50fa7b;
+  --table-bg: #21222c; --table-header-bg: #343746; --table-cell-bg: #282a36;
+  --table-cell-hover: #44475a; --table-cell-selected: #bd93f9; --table-axis-bg: #343746;
+  --table-grid-line: #44475a;
+  --heatmap-stop-0: #8be9fd; --heatmap-stop-1: #50fa7b; --heatmap-stop-2: #f1fa8c;
+  --heatmap-stop-3: #ffb86c; --heatmap-stop-4: #ff79c6; --heatmap-stop-5: #ff5555;
+  --scrollbar-track: #21222c; --scrollbar-thumb: #44475a; --scrollbar-thumb-hover: #555866;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg-app: #f5f5f5; --bg-surface: #fff; --bg-elevated: #fff;
+  --bg-input: #fff; --bg-hover: #e8e8e8; --bg-active: #d0d0d0;
+  --bg-selected: #bbdefb; --bg-dashboard: #e0e0e0;
+  --bg-menubar: #f0f0f0; --bg-toolbar: #f5f5f5; --bg-statusbar: #e8e8e8; --bg-sidebar: #fafafa;
+  --bg-tab: #e8e8e8; --bg-tab-active: #fff;
+  --text-primary: #212121; --text-secondary: #616161; --text-muted: #9e9e9e;
+  --text-disabled: #bdbdbd; --text-inverse: #fff; --text-link: #1976d2;
+  --border-default: #d0d0d0; --border-subtle: #e0e0e0; --border-strong: #b0b0b0; --border-focus: #1976d2;
+  --primary: #1976d2; --primary-hover: #1565c0; --primary-active: #0d47a1;
+  --accent: #f57c00; --accent-hover: #ef6c00;
+  --success: #388e3c; --warning: #f57c00; --error: #d32f2f; --info: #1976d2;
+  --gauge-bg: #e0e0e0; --gauge-face: #f5f5f5; --gauge-bezel: #9e9e9e;
+  --gauge-needle: #d32f2f; --gauge-text: #212121;
+  --gauge-warning: #f57c00; --gauge-critical: #d32f2f; --gauge-normal: #388e3c;
+  --table-bg: #fff; --table-header-bg: #f0f0f0; --table-cell-bg: #fafafa;
+  --table-cell-hover: #e3f2fd; --table-cell-selected: #bbdefb; --table-cell-editing: #90caf9;
+  --table-cell-bg: #fff; --table-axis-bg: #eee; --table-grid-line: #e0e0e0;
+  --heatmap-stop-0: #0044cc; --heatmap-stop-1: #00aaaa; --heatmap-stop-2: #00aa00;
+  --heatmap-stop-3: #ccaa00; --heatmap-stop-4: #cc6600; --heatmap-stop-5: #cc0000;
+  --scrollbar-track: #f0f0f0; --scrollbar-thumb: #c0c0c0; --scrollbar-thumb-hover: #a0a0a0;
+}
+
