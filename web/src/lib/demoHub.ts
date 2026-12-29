@@ -9,6 +9,7 @@
 // origin is fake. Writing/burning only touch memory and are reported as such.
 
 import { EcuDefinition, IniField } from './iniUtils';
+import { CurveRef } from './iniUtils';
 import { parseIni } from './iniParser';
 import { readArray, writeArray, encodeScalar, decodeScalar, applyWrite } from './protocol';
 import { decodeOch, RealtimeValues } from './realtime';
@@ -273,6 +274,38 @@ export class DemoHub {
       }
     }
     return out.filter((f) => !/^(pad|reserved|unused)/i.test(f.name)).slice(0, 400);
+  }
+
+  // ---- curves (demo: same in-memory pages) ----
+
+  listCurves(): CurveRef[] {
+    return this.def ? [...this.def.curveRefs.values()] : [];
+  }
+
+  async readCurve(name: string): Promise<{ xBins: number[]; yBins: number[] }> {
+    if (!this.def) throw new Error('INI not loaded');
+    const c = this.def.curveRefs.get(name);
+    if (!c) throw new Error('Unknown curve: ' + name);
+    const y = this.def.allByName.get(c.yBinsField);
+    if (!y || y.kind !== 'array') throw new Error('curve Y field missing: ' + c.yBinsField);
+    const data = await this.readTable(y.page);
+    const yBins = readArray(y, data).map((r) => r[0]);
+    let xBins = yBins.map((_, i) => i);
+    const x = this.def.allByName.get(c.xBinsField);
+    if (x && x.kind === 'array') {
+      xBins = readArray(x, await this.readTable(x.page)).map((r) => r[0]);
+    }
+    return { xBins, yBins };
+  }
+
+  async writeCurve(_name: string, _xBins: number[], yBins: number[]): Promise<void> {
+    // demo: write to the in-memory page (mirrors TuneHub.writeCurve path)
+    if (!this.def) throw new Error('INI not loaded');
+    const c = this.def.curveRefs.get(_name);
+    if (!c) throw new Error('Unknown curve: ' + _name);
+    const y = this.def.allByName.get(c.yBinsField);
+    if (!y || y.kind !== 'array') throw new Error('curve Y field missing: ' + c.yBinsField);
+    await this.writeTableGrid({ field: y, page: y.page }, yBins.map((v) => [v]));
   }
 
   /** Full AutoTune context from the in-memory pages (same logic as TuneHub). */

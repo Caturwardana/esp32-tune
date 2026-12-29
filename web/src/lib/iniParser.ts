@@ -7,7 +7,7 @@
 //   [OutputChannels] — realtime channel map
 //   #define / {expr} interpolation (basic numeric substitution)
 
-import { EcuDefinition, IniField, MenuNode, TYPE_SIZE } from './iniUtils';
+import { EcuDefinition, IniField, MenuNode, TYPE_SIZE, CurveRef } from './iniUtils';
 import { parseNumber, splitTopLevel, stripComments, stripInline, unquote } from './iniUtils';
 
 const STD_SPECIAL: Record<string, string> = {
@@ -68,12 +68,15 @@ export function parseIni(text: string): EcuDefinition {
     ochFields: [],
     allByName: new Map(),
     menuTree: [],
+    curveRefs: new Map(),
   };
 
   // Track current page while parsing page blocks & standalone fields.
   let currentPage = 0;
   let lastBytesInPage = 0;
   const fieldsByPage = new Map<number, IniField[]>();
+  // Current [CurveEditor] curve being built (block-based; null outside).
+  let curCurve: CurveRef | null = null;
 
   const defineValues: Record<string, string> = {};
   const addField = (page: number, field: IniField) => {
@@ -340,6 +343,50 @@ export function parseIni(text: string): EcuDefinition {
       // or [TableEditor] uses pages too — treat like constants.
       if (section === 'Constants' || section === 'CurveEditor' || section === 'TableEditor') {
         lastBytesInPage = 0;
+      }
+      if (section === 'CurveEditor') {
+        curCurve = null;
+        continue;
+      }
+      continue;
+    }
+
+    // [CurveEditor] block: curve = name, "title" + nested props.
+    if (section === 'CurveEditor') {
+      const curveMatch = clean.match(/^curve\s*=\s*([A-Za-z_]\w*)\s*,\s*"([^"]*)"/i);
+      if (curveMatch) {
+        curCurve = {
+          name: curveMatch[1],
+          title: curveMatch[2],
+          columnLabel: [],
+          xBinsField: '',
+          yBinsField: '',
+          xAxis: [0, 100, 6],
+          yAxis: [0, 100, 6],
+        };
+        def.curveRefs.set(curCurve.name, curCurve);
+      } else {
+        const colMatch = clean.match(/^columnLabel\s*=\s*(.+)$/i);
+        if (colMatch && curCurve) curCurve.columnLabel = splitTopLevel(colMatch[1]).map(unquote);
+        const axMatch = clean.match(/^(xAxis|yAxis)\s*=\s*(.+)$/i);
+        if (axMatch && curCurve) {
+          const nums = splitTopLevel(axMatch[2]).map(parseNumber);
+          const axis: [number, number, number] = [
+            isNaN(nums[0]) ? 0 : nums[0],
+            isNaN(nums[1]) ? 100 : nums[1],
+            isNaN(nums[2]) ? 6 : nums[2],
+          ];
+          if (/^x/i.test(axMatch[1])) curCurve.xAxis = axis; else curCurve.yAxis = axis;
+        }
+        const binsMatch = clean.match(/^xBins\s*=\s*([A-Za-z_]\w*\s*),\s*([A-Za-z_]\w*)/i);
+        if (binsMatch && curCurve) {
+          curCurve.xBinsField = binsMatch[1].trim();
+          curCurve.xChannel = binsMatch[2].trim();
+        }
+        const yBinsMatch = clean.match(/^yBins\s*=\s*([A-Za-z_]\w*)/i);
+        // Keep the FIRST yBins line (multi-line curves list Current+Recommended;
+        // the first is the real ECU array, later ones are PC-computed only).
+        if (yBinsMatch && curCurve && !curCurve.yBinsField) curCurve.yBinsField = yBinsMatch[1].trim();
       }
       continue;
     }

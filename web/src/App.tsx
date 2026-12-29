@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { TuneHub, TableRef, RealtimeValues, TunableHub } from './lib/hub';
 import { DemoHub } from './lib/demoHub';
-import { EcuDefinition, IniField, resolveMenuRef } from './lib/iniUtils';
+import { EcuDefinition, IniField, resolveMenuRef, CurveRef } from './lib/iniUtils';
 import AnalogGauge from './components/AnalogGauge';
 import AutoTunePanel from './components/AutoTunePanel';
 import DatalogPanel from './components/DatalogPanel';
 import PresetDashboard, { type PresetId } from './components/PresetDashboard';
 import SettingsPanel from './components/SettingsPanel';
 import TuneHistoryPanel from './components/TuneHistoryPanel';
+import CurveEditorMobile from './components/CurveEditor';
 import { displayChannel, type UnitPref } from './lib/units';
 import { TuneHistory } from './lib/versioning';
 import * as ops from './lib/tableOps';
@@ -113,6 +114,9 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
   const [showSettings, setShowSettings] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [autoCommit, setAutoCommit] = useState(() => localStorage.getItem('lt.autocommit') !== '0');
+  // Curve editor: currently open curve (name) + its loaded bins.
+  const [curve, setCurve] = useState<CurveRef | null>(null);
+  const [curveData, setCurveData] = useState<{ x: number[]; y: number[] }>({ x: [], y: [] });
   const [preset, setPreset] = useState<PresetId>(() =>
     (localStorage.getItem('lt.preset') as PresetId) || 'basic');
   useEffect(() => { localStorage.setItem('lt.preset', preset); }, [preset]);
@@ -234,6 +238,25 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
     } finally {
       setBusy(false);
     }
+  };
+
+  // Open a 1D curve from [CurveEditor] (bins + values read from RAM).
+  const openCurve = async (c: CurveRef) => {
+    setCurve(c);
+    setActiveTable(null);
+    try {
+      const d = await hub!.readCurve(c.name);
+      setCurveData({ x: d.xBins, y: d.yBins });
+      setError('');
+    } catch (e) {
+      setError('read curve failed: ' + String((e as Error).message || e));
+    }
+  };
+
+  const writeCurve = async (xBins: number[], yBins: number[]) => {
+    if (!curve) return;
+    await hub!.writeCurve(curve.name, xBins, yBins);
+    setDirty(false);
   };
 
   const setCell = (r: number, c: number, value: number) => {
@@ -468,6 +491,7 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
                 setError(`Panel '${special || label}' belum di-port + belum dibuka di mobile — aktif di desktop LibreTune.`);
               }
             }}
+            onOpenCurve={openCurve}
             activeName={activeTable?.field.name}
             allTables={tables}
           />
@@ -635,15 +659,29 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
           onClose={() => setShowSettings(false)}
         />
       )}
+
+      {curve && (
+        <CurveEditorMobile
+          curve={curve}
+          xBins={curveData.x}
+          yBins={curveData.y}
+          unitPref={unitPref}
+          rt={realtime || {}}
+          onWrite={writeCurve}
+          onError={(m) => setError(m)}
+          onClose={() => setCurve(null)}
+        />
+      )}
     </div>
   );
 }
 
 // Sidebar category tree from INI [Menu] (mirrors LibreTune sidebar).
-function MenuTree({ def, onOpenTable, onOpenSpecial, activeName, allTables }: {
+function MenuTree({ def, onOpenTable, onOpenSpecial, onOpenCurve, activeName, allTables }: {
   def: EcuDefinition | null;
   onOpenTable: (t: TableRef) => void;
   onOpenSpecial: (label: string, special: string) => void;
+  onOpenCurve: (c: CurveRef) => void;
   activeName?: string;
   allTables: TableRef[];
 }) {
@@ -651,6 +689,17 @@ function MenuTree({ def, onOpenTable, onOpenSpecial, activeName, allTables }: {
   const [q, setQ] = useState('');
   const tree = def?.menuTree || [];
   const nameLookup = new Map(allTables.map((t) => [t.field.name, t]));
+  const curveByName = (ref: string): CurveRef | null => {
+    if (!def) return null;
+    // direct match by curve ID, or by the raw ref
+    const direct = def.curveRefs.get(ref);
+    const candidate = direct || [...def.curveRefs.values()].find((c) => c.name === ref || c.name.toLowerCase() === ref.toLowerCase());
+    if (!candidate) return null;
+    // Only surface curves whose Y array actually lives on an ECU page
+    // (some reference curves use [PcVariables] — PC-computed, not readable).
+    const y = def.allByName.get(candidate.yBinsField);
+    return y && y.kind === 'array' ? candidate : null;
+  };
 
   const toggle = (id: string) => setExpanded((s) => ({ ...s, [id]: !s[id] }));
 
@@ -691,8 +740,10 @@ function MenuTree({ def, onOpenTable, onOpenSpecial, activeName, allTables }: {
       }
       const tbl = n.type === 'table' && n.ref ? resolveMenuItem(n.ref, nameLookup) : null;
       const isSpecial = n.type === 'special' || !!n.special;
+      // 1D curve from [CurveEditor]: ref names the curve Y array.
+      const crv = !tbl && n.type !== 'special' ? curveByName(n?.ref || '') : null;
       return (
-        <li key={n.id} className={tbl && activeName === tbl.field.name ? 'on' : ''}>
+        <li key={n.id} className={(tbl && activeName === tbl.field.name) || (crv && activeName === crv.name) ? 'on' : ''}>
           {isSpecial ? (
             <button onClick={() => onOpenSpecial(n.label, n.special || '')}
               title={'built-in: ' + (n.special || '')}>
@@ -701,12 +752,13 @@ function MenuTree({ def, onOpenTable, onOpenSpecial, activeName, allTables }: {
             </button>
           ) : (
             <button
-              disabled={!tbl}
-              title={tbl ? '' : (n.special ? 'built-in: ' + n.special : 'dialog/panel (belum di-buka di mobile)')}
-              onClick={() => tbl && onOpenTable(tbl)}>
+              disabled={!tbl && !crv}
+              title={tbl ? '' : (crv ? 'curve editor' : (n.special ? 'built-in: ' + n.special : 'dialog/panel (belum di-buka di mobile)'))}
+              onClick={() => { if (tbl) onOpenTable(tbl); else if (crv) onOpenCurve(crv); }}>
               {n.label}
               {tbl && <small>p{tbl.page} {tbl.field.shape?.join('x')}</small>}
-              {!tbl && <small className="dim">·</small>}
+              {crv && <small className="dim">📈 curve</small>}
+              {!tbl && !crv && <small className="dim">·</small>}
             </button>
           )}
         </li>

@@ -50,6 +50,18 @@ export interface MenuNode {
   children?: MenuNode[];
 }
 
+/** A 1D curve from INI [CurveEditor] (mirrors LibreTune CurveData). */
+export interface CurveRef {
+  name: string;              // curve ID from `curve = id, "title"` (map key)
+  title: string;             // INI label, e.g. "TPS based AE"
+  columnLabel: string[];     // [xLabel, yLabel]
+  xBinsField: string;        // array field holding the X bin values (taeBins)
+  xChannel?: string;         // realtime channel for the live cursor (e.g. TPSdot/rpm)
+  yBinsField: string;        // array field holding the Y values (taeRates, from `yBins =`)
+  xAxis: [number, number, number];  // [min, max, divisions]
+  yAxis: [number, number, number];
+}
+
 export interface EcuDefinition {
   signature: string;
   endianness: 'little' | 'big';
@@ -67,6 +79,8 @@ export interface EcuDefinition {
   /** top-level INI [Menu] tree (categories like LibreTune sidebar). */
   menuTree: MenuNode[];
   menuDialogPage?: number;
+  /** INI [CurveEditor] 1D curves (name -> definition). */
+  curveRefs: Map<string, CurveRef>;
 }
 
 export const TYPE_SIZE: Record<string, number> = {

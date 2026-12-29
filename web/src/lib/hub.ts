@@ -2,6 +2,7 @@
 // polls realtime channels, and handles table read/write/burn.
 
 import { EcuDefinition, IniField } from './iniUtils';
+import { CurveRef } from './iniUtils';
 import { parseIni } from './iniParser';
 import { EcuSession, WsBridge, EnvelopeDecoder, readArray, writeArray, decodeScalar, encodeScalar, applyWrite } from './protocol';
 import { decodeOch, RealtimeValues } from './realtime';
@@ -47,6 +48,12 @@ export interface TunableHub {
   writeConstant(page: number, offset: number, type: string, scale: number, translate: number, engineValue: number): Promise<void>;
   /** All scalar/bits constant fields across pages (for a settings panel). */
   listConstants(): IniField[];
+  /** INI [CurveEditor] definitions ({name: CurveRef}). */
+  listCurves(): CurveRef[];
+  /** Read curve X bins + Y values by name (arrays resolved via INI). */
+  readCurve(name: string): Promise<{ xBins: number[]; yBins: number[] }>;
+  /** Write curve Y values (and X bins if provided) to ECU RAM. */
+  writeCurve(name: string, xBins: number[], yBins: number[]): Promise<void>;
 }
 
 export interface AutotuneContext {
@@ -247,6 +254,38 @@ export class TuneHub implements TunableHub {
       }
     }
     return out.filter((f) => !/^(pad|reserved|unused)/i.test(f.name)).slice(0, 400);
+  }
+
+  // ---- Curves (1D [CurveEditor]) ----
+
+  listCurves(): CurveRef[] {
+    return this.def ? [...this.def.curveRefs.values()] : [];
+  }
+
+  async readCurve(name: string): Promise<{ xBins: number[]; yBins: number[] }> {
+    if (!this.def) throw new Error('INI not loaded');
+    const c = this.def.curveRefs.get(name);
+    if (!c) throw new Error('Unknown curve: ' + name);
+    const y = this.def.allByName.get(c.yBinsField);
+    if (!y || y.kind !== 'array') throw new Error('curve Y field missing: ' + c.yBinsField);
+    const x = this.def.allByName.get(c.xBinsField);
+    const pt = await this.readTable(y.page);
+    const yBins = readArray(y, pt).map((r) => r[0]);
+    let xBins = yBins.map((_, i) => i);
+    if (x && x.kind === 'array') {
+      xBins = readArray(x, await this.readTable(x.page)).map((r) => r[0]);
+    }
+    return { xBins, yBins };
+  }
+
+  async writeCurve(name: string, xBins: number[], yBins: number[]): Promise<void> {
+    if (!this.def) throw new Error('INI not loaded');
+    const c = this.def.curveRefs.get(name);
+    if (!c) throw new Error('Unknown curve: ' + name);
+    const y = this.def.allByName.get(c.yBinsField);
+    if (!y || y.kind !== 'array') throw new Error('curve Y field missing: ' + c.yBinsField);
+    const yRef = { field: y, page: y.page };
+    await this.writeTableGrid(yRef, yBins.map((v) => [v]));
   }
 
   /**

@@ -392,3 +392,25 @@ table.tbl td.locked::after {
 .thDiff { border-top: 1px solid var(--border-subtle, #3a4048); margin-top: 6px; padding-top: 6px;
   display: flex; flex-direction: column; gap: 4px; font-size: 11px; }
 .thDiffRow { display: flex; gap: 10px; color: var(--text-secondary, #9ca6b0); flex-wrap: wrap; }
+/* ---- Curve editor (LibreTune CurveEditor port, mobile) ---- */
+.curveEditor {
+  border-top: 1px solid var(--border-subtle, #3a4048);
+  background: var(--bg-surface, #0d1117);
+  padding: 12px;
+  display: flex; flex-direction: column; gap: 8px;
+}
+.ceHead { display: flex; align-items: center; justify-content: space-between; }
+.ceHead h3 { margin: 0; font-size: 15px; }
+.ceHead h3 small { font-weight: 400; }
+.ceSub { font-size: 11px; color: var(--text-secondary, #9ca6b0); }
+.ceSub .warn { color: var(--warning, #d29922); font-weight: 600; }
+.ceSvg { align-self: center; max-width: 100%; height: auto; }
+.ceToolbar { display: flex; flex-wrap: wrap; gap: 5px; }
+.ceToolbar .opBtn { font-size: 12px; padding: 5px 9px; }
+.ceToolbar .sendBtn { background: var(--success, #238636); color: var(--text-inverse, #0a0e14); }
+.ceTable { max-height: 200px; overflow-y: auto; }
+.ceTable .tbl { font-size: 12px; }
+.ceTable .tbl td { padding: 2px 8px; border: 1px solid var(--border-subtle, #3a4048); text-align: right; }
+.ceTable tr.ceSel td { outline: 2px solid var(--warning, #d29922); }
+.ceTip { font-size: 11px; }
+.ceLive { font-size: 11px; margin-top: 2px; }
