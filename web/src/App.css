@@ -359,6 +359,8 @@ table.tbl td.locked::after {
 .spHead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .spHead h2 { margin: 0; font-size: 16px; }
 .spSearch { margin-bottom: 8px; }
+.spHelp { font-size: 11px; margin-bottom: 6px; overflow-wrap: anywhere; }
+.spMode { margin-bottom: 8px; font-size: 12px; }
 .spGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
 .spField {
   display: flex; flex-direction: column; gap: 3px;

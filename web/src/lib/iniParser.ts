@@ -7,7 +7,7 @@
 //   [OutputChannels] — realtime channel map
 //   #define / {expr} interpolation (basic numeric substitution)
 
-import { EcuDefinition, IniField, MenuNode, TYPE_SIZE, CurveRef } from './iniUtils';
+import { EcuDefinition, IniField, MenuNode, TYPE_SIZE, CurveRef, DialogRef, DialogComponent } from './iniUtils';
 import { parseNumber, splitTopLevel, stripComments, stripInline, unquote } from './iniUtils';
 
 const STD_SPECIAL: Record<string, string> = {
@@ -17,6 +17,40 @@ const STD_SPECIAL: Record<string, string> = {
   std_warmup: 'Warmup',
   std_separator: 'Separator',
 };
+
+// Parse one TunerStudio dialog component line from [UserDefined]:
+//   field    = "Label", name [, {vis}, {enable}]
+//   checkbox = "Label", name [, flipValue] [, {vis}, {enable}]
+//   slider   = "Label", name [, horizontal] [, {vis}, {enable}]
+//   panel    = panelName [, North|South|East|West|Center] [, {cond}]
+//   field    = "text"            (single quoted token -> plain Label)
+function parseDialogComponent(line: string): DialogComponent | null {
+  const m = line.match(/^(field|checkbox|slider|panel)\s*=\s*(.+)$/i);
+  if (!m) return null;
+  const kind = m[1].toLowerCase();
+  const parts = splitTopLevel(m[2]);
+  if (!parts.length) return null;
+
+  if (kind === 'panel') {
+    const name = parts[0].trim();
+    const position = parts.slice(1).find((p) => !p.trim().startsWith('{') && !p.trim().match(/^["']/))?.trim();
+    return { type: 'Panel', name, position };
+  }
+
+  const label = unquote(parts[0].trim());
+  const name = parts[1]?.trim().replace(/["']/g, '') || '';
+  if (kind === 'field') {
+    // single quoted token => label-only component
+    if (parts.length === 1) return { type: 'Label', text: label };
+    return { type: 'Field', label, name };
+  }
+  if (kind === 'checkbox') {
+    const flip = parts.slice(2).some((p) => /^flipValue$/i.test(p.trim()));
+    return { type: 'Checkbox', label, name, flip_value: flip };
+  }
+  // slider
+  return { type: 'Slider', label, name };
+}
 
 // Trade a literal token such as "\x30" into its byte value, or -1 if not a byte.
 function parseByteToken(token: string): number[] | null {
@@ -70,6 +104,7 @@ export function parseIni(text: string): EcuDefinition {
     menuTree: [],
     curveRefs: new Map(),
     defaults: new Map(),
+    dialogs: new Map(),
   };
 
   // Track current page while parsing page blocks & standalone fields.
@@ -78,6 +113,8 @@ export function parseIni(text: string): EcuDefinition {
   const fieldsByPage = new Map<number, IniField[]>();
   // Current [CurveEditor] curve being built (block-based; null outside).
   let curCurve: CurveRef | null = null;
+  // Current [UserDefined] dialog being built (null outside).
+  let curDialog: DialogRef | null = null;
 
   const defineValues: Record<string, string> = {};
   const addField = (page: number, field: IniField) => {
@@ -349,6 +386,11 @@ export function parseIni(text: string): EcuDefinition {
         curCurve = null;
         continue;
       }
+      // [UserDefined] holds TunerStudio dialogs (one `dialog =` per block).
+      if (section === 'UserDefined') {
+        curDialog = null;
+        continue;
+      }
       continue;
     }
 
@@ -394,6 +436,33 @@ export function parseIni(text: string): EcuDefinition {
 
     // [Menu] body lines buffered for later parse
     if (inMenu) { menuLines.push(rawLine); continue; }
+
+    // [UserDefined] — TunerStudio dialogs (field/checkbox/slider/panel/label).
+    if (section === 'UserDefined') {
+      const dlg = clean.match(/^dialog\s*=\s*([A-Za-z_]\w*)\s*,\s*"([^"]*)"?\s*(.*)$/i);
+      if (dlg) {
+        curDialog = {
+          name: dlg[1],
+          title: dlg[2] || dlg[1],
+          components: [],
+        };
+        // topicHelp can ride on the dialog line's tail
+        const tail = dlg[3]?.trim();
+        if (/^topicHelp\s*=/i.test(tail)) {
+          const m = tail.match(/topicHelp\s*=\s*"([^"]*)"/i);
+          if (m) curDialog.topicHelp = m[1];
+        }
+        def.dialogs.set(curDialog.name, curDialog);
+        continue;
+      }
+      if (!curDialog) { continue; }
+      const comp = parseDialogComponent(clean);
+      if (comp) curDialog.components.push(comp);
+      // topicHelp = "…" inside a dialog attaches to the dialog being built
+      const th = clean.match(/^topicHelp\s*=\s*"([^"]*)"/i);
+      if (th) curDialog.topicHelp = th[1];
+      continue;
+    }
 
     // [ConstantsExtensions] — factory defaultValue per field (incl. arrays).
     if (section === 'ConstantsExtensions') {

@@ -112,6 +112,8 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
   const [locked, setLocked] = useState<Record<string, boolean>>({}); // "r,c" -> locked
   const [showRebin, setShowRebin] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  /** which INI [UserDefined] dialog the settings panel is editing. */
+  const [settingsDialog, setSettingsDialog] = useState<string>('engine_constants');
   const [showHistory, setShowHistory] = useState(false);
   const [autoCommit, setAutoCommit] = useState(() => localStorage.getItem('lt.autocommit') !== '0');
   // Curve editor: currently open curve (name) + its loaded bins.
@@ -484,10 +486,16 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
             def={def}
             onOpenTable={openTable}
             onOpenSpecial={(label, special) => {
-              // std_constants / std_realtime / any dialog-style settings node
-              // → settings panel (offline-capable: shows INI defaults).
+              // dialog:<name> from a menu dialog node → open that INI dialog.
+              // std_constants / std_realtime → constants panel (all fields).
+              if (/^dialog:/.test(special)) {
+                setSettingsDialog(special.slice(7));
+                setShowSettings(true);
+                return;
+              }
               if (special === 'std_constants' || special === 'std_realtime' ||
-                  /^dialog:/.test(special) || /constant|setting|Config/i.test(label)) {
+                  /constant|setting|Config/i.test(label)) {
+                setSettingsDialog('engine_constants');
                 setShowSettings(true);
               } else {
                 setError(`Panel '${special || label}' belum di-port + belum dibuka di mobile — aktif di desktop LibreTune.`);
@@ -657,6 +665,7 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
       {showSettings && hub && (
         <SettingsPanel
           hub={hub}
+          dialogName={settingsDialog}
           onError={(m) => setError(m)}
           onClose={() => setShowSettings(false)}
         />

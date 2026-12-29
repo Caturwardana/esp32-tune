@@ -3,6 +3,7 @@
 
 import { EcuDefinition, IniField } from './iniUtils';
 import { CurveRef } from './iniUtils';
+import { resolveDialogFields as resolveDialogFieldsUtil } from './iniUtils';
 import { parseIni } from './iniParser';
 import { EcuSession, WsBridge, EnvelopeDecoder, readArray, writeArray, decodeScalar, encodeScalar, applyWrite } from './protocol';
 import { decodeOch, RealtimeValues } from './realtime';
@@ -51,18 +52,26 @@ export interface TunableHub {
   /** True when the ECU session is live (constants can be read/written). */
   isConnected(): boolean;
   /**
+   * Resolve the field set of an INI [UserDefined] dialog (menu → dialog →
+   * panel tree, incl. sintesis std_injection) to (label, name) pairs —
+   * the same filter LibreTune's DialogRenderer applies.
+   */
+  resolveDialogFields(dialogName: string): { label: string; name: string }[];
+  /**
    * Current value map for constants (name -> engine value).
    * Works connected (read from ECU RAM) OR offline (falls back to the INI
    * factory defaultValue when the ECU isn't reachable — lets "Engine
-   * Constants" open without hardware).
+   * Constants" open without hardware). When `names` is given, only those
+   * constants are read (a dialog's own field set).
    */
-  readConstantState(): Promise<Record<string, number>>;
+  readConstantState(names?: string[]): Promise<Record<string, number>>;
   /**
    * Apply constant values. Writes to ECU RAM when connected; offline builds a
    * dirty map so the values survive in the panel until a connection exists.
    * Returns true if anything was written to the ECU, false if only staged.
+   * When `names` is given only those constants are written.
    */
-  writeConstantState(vals: Record<string, number>): Promise<boolean>;
+  writeConstantState(vals: Record<string, number>, names?: string[]): Promise<boolean>;
   /** INI [CurveEditor] definitions ({name: CurveRef}). */
   listCurves(): CurveRef[];
   /** Read curve X bins + Y values by name (arrays resolved via INI). */
@@ -311,11 +320,18 @@ export class TuneHub implements TunableHub {
     return !!this.session && this.state === 'connected';
   }
 
-  async readConstantState(): Promise<Record<string, number>> {
+  resolveDialogFields(dialogName: string): { label: string; name: string }[] {
+    if (!this.def) return [];
+    return resolveDialogFieldsUtil(dialogName, this.def);
+  }
+
+  async readConstantState(names?: string[]): Promise<Record<string, number>> {
     const fields = this.listConstants();
+    const wanted = names ? new Set(names) : null;
     const out: Record<string, number> = {};
     const connected = this.isConnected();
     for (const f of fields) {
+      if (wanted && !wanted.has(f.name)) continue;
       // explicit offline value takes priority (user edited while disconnected)
       const staged = this.offConst.get(f.name);
       if (staged !== undefined) { out[f.name] = staged; continue; }
@@ -345,10 +361,12 @@ export class TuneHub implements TunableHub {
     return out;
   }
 
-  async writeConstantState(vals: Record<string, number>): Promise<boolean> {
+  async writeConstantState(vals: Record<string, number>, names?: string[]): Promise<boolean> {
     const fields = this.listConstants();
+    const wanted = names ? new Set(names) : null;
     let wrote = false;
     for (const f of fields) {
+      if (wanted && !wanted.has(f.name)) continue;
       const v = vals[f.name];
       if (v === undefined) continue;
       if (!this.isConnected()) {

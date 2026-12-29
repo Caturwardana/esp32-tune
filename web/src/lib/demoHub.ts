@@ -9,7 +9,7 @@
 // origin is fake. Writing/burning only touch memory and are reported as such.
 
 import { EcuDefinition, IniField } from './iniUtils';
-import { CurveRef } from './iniUtils';
+import { CurveRef, resolveDialogFields as resolveDialogFieldsUtil } from './iniUtils';
 import { parseIni } from './iniParser';
 import { readArray, writeArray, encodeScalar, decodeScalar, applyWrite } from './protocol';
 import { decodeOch, RealtimeValues } from './realtime';
@@ -284,11 +284,18 @@ export class DemoHub {
     return this.state === 'connected';
   }
 
-  async readConstantState(): Promise<Record<string, number>> {
+  resolveDialogFields(dialogName: string): { label: string; name: string }[] {
+    if (!this.def) return [];
+    return resolveDialogFieldsUtil(dialogName, this.def);
+  }
+
+  async readConstantState(names?: string[]): Promise<Record<string, number>> {
     const fields = this.listConstants();
+    const wanted = names ? new Set(names) : null;
     const out: Record<string, number> = {};
     const connected = this.state === 'connected';
     for (const f of fields) {
+      if (wanted && !wanted.has(f.name)) continue;
       const staged = this.offConst.get(f.name);
       if (staged !== undefined) { out[f.name] = staged; continue; }
       if (!connected) {
@@ -309,11 +316,13 @@ export class DemoHub {
     return out;
   }
 
-  async writeConstantState(vals: Record<string, number>): Promise<boolean> {
+  async writeConstantState(vals: Record<string, number>, names?: string[]): Promise<boolean> {
     const fields = this.listConstants();
+    const wanted = names ? new Set(names) : null;
     let wrote = false;
     const connected = this.state === 'connected';
     for (const f of fields) {
+      if (wanted && !wanted.has(f.name)) continue;
       const v = vals[f.name];
       if (v === undefined) continue;
       const lo = f.lo || 0, hi = f.hi || 255;

@@ -35,6 +35,28 @@ export interface IniPage {
   fields: IniField[];
 }
 
+/**
+ * A component inside an INI [UserDefined] dialog — the same shape LibreTune's
+ * core parses from TunerStudio dialogs (`field =`/`checkbox =`/`slider =`/
+ * `panel =` lines).
+ */
+export interface DialogComponent {
+  type: 'Field' | 'Checkbox' | 'Slider' | 'Panel' | 'Label';
+  label?: string;
+  text?: string;
+  name?: string;          // constant name for Field/Checkbox/Slider; panel name for Panel
+  position?: string;      // North/South/East/West/Center for Panel placement
+  flip_value?: boolean;   // Checkbox: checked ⇄ 0 when true
+}
+
+/** A parsed INI [UserDefined] dialog (name -> definition). */
+export interface DialogRef {
+  name: string;
+  title: string;
+  components: DialogComponent[];
+  topicHelp?: string;
+}
+
 /** One node in the INI [Menu] tree — mirrors LibreTune's SidebarNode. */
 export interface MenuNode {
   id: string;
@@ -84,6 +106,9 @@ export interface EcuDefinition {
   /** IniField name -> its factory default value(s) from [ConstantsExtensions]
    *  defaultValue. Lets the settings panel offer/edit values offline (no ECU). */
   defaults: Map<string, number[]>;
+  /** INI [UserDefined] dialogs (name -> definition) — what settings menu
+   *  items open, exactly like LibreTune's dialog system. */
+  dialogs: Map<string, DialogRef>;
 }
 
 export const TYPE_SIZE: Record<string, number> = {
@@ -199,4 +224,64 @@ export function resolveMenuRef(ref: string, byName: Map<string, IniField>): stri
     if (name.toLowerCase() === clean.toLowerCase()) return name;
   }
   return null;
+}
+
+/**
+ * Flatten a [UserDefined] dialog into the ordered list of constant fields it
+ * references — the exact set LibreTune's DialogRenderer would show for the
+ * menu item that opens `dialogName`. Recurses into `panel =` components and
+ * synthesizes the built-in TunerStudio `std_injection` panel (which the INI
+ * never defines but Speeduino's Engine Constants references) — a faithful
+ * port of `libretune_core::EcuDefinition::std_panel_definition`.
+ * Returns the (label, fieldName) pairs; unknown constant names and pure
+ * label/text components are skipped.
+ */
+export function resolveDialogFields(dialogName: string, def: EcuDefinition): { label: string; name: string }[] {
+  const seen = new Set<string>();
+  const out: { label: string; name: string }[] = [];
+
+  // Built-in TunerStudio panels, synthesized from the constants present
+  // (ordered to match the TS panel the user expects).
+  const stdPanels: Record<string, [title: string, fields: [string, string][]]> = {
+    std_injection: ['Injection Setup', [
+      ['algorithm', 'Control Algorithm'],
+      ['reqFuel', 'Required Fuel'],
+      ['nCylinders', 'Number of Cylinders'],
+      ['twoStroke', 'Engine Stroke'],
+      ['engineType', 'Engine Type'],
+      ['injType', 'Injector Type'],
+      ['divider', 'Injector Divider'],
+      ['alternate', 'Injection Timing'],
+      ['nInjectors', 'Number of Injectors'],
+      ['injOpen', 'Injector Open Time'],
+    ]],
+    std_ms3Rtc: ['Real Time Clock', [['rtc_trim', 'RTC Trim (ppm)']]],
+  };
+
+  const walk = (target: string): void => {
+    if (seen.has(target)) return;
+    seen.add(target);
+    const dialog = def.dialogs.get(target);
+    if (dialog) {
+      for (const comp of dialog.components) {
+        if (comp.type === 'Panel') { walk(comp.name || ''); continue; }
+        if (comp.type === 'Field' || comp.type === 'Checkbox' || comp.type === 'Slider') {
+          const fname = comp.name || '';
+          if (def.allByName.has(fname)) out.push({ label: comp.label || fname, name: fname });
+          continue;
+        }
+        // Label / text / other component types skipped
+      }
+      return;
+    }
+    const std = stdPanels[target];
+    if (std) {
+      for (const [cname, label] of std[1]) {
+        if (def.allByName.has(cname)) out.push({ label, name: cname });
+      }
+    }
+  };
+
+  walk(dialogName);
+  return out;
 }

@@ -1,43 +1,62 @@
-// SettingsPanel — browser-side constants/settings editor (port of LibreTune's
-// DialogRenderer for scalar/bits fields). Edits go to ECU RAM only; Burn is a
-// separate step (matches the rest of the app's safe workflow).
+// SettingsPanel — browser-side dialog editor (port of LibreTune's
+// DialogRenderer for a single [UserDefined] dialog's scalar/bits fields).
+// Edits go to ECU RAM only; Burn is a separate step (matches the rest of the
+// app's safe workflow).
 //
-// Shows scalar fields as number inputs and bits fields as select/dropdown
-// lists built from their bitLabels. The field list comes from `hub.listConstants()`
-// — the same INI fields the desktop app renders in its dialogs.
+// Each settings menu item opens the dialog that INI names for it, so the
+// panel shows ONLY that dialog's own fields (menu → dialog → panels → fields),
+// exactly like LibreTune. Works offline: values are read from the INI
+// [ConstantsExtensions] factory defaults and edits are staged until a
+// connection exists.
 
-import { useEffect, useState } from 'react';
-import { TunableHub, TableRef } from '../lib/hub';
+import { useEffect, useMemo, useState } from 'react';
+import { TunableHub } from '../lib/hub';
 import type { IniField } from '../lib/iniUtils';
 
 interface Props {
   hub: TunableHub;
+  /** INI [UserDefined] dialog name this panel edits (e.g. "engine_constants"). */
+  dialogName: string;
   onError: (m: string) => void;
   onClose: () => void;
 }
 
-export default function SettingsPanel({ hub, onError, onClose }: Props) {
+export default function SettingsPanel({ hub, dialogName, onError, onClose }: Props) {
   const [fields, setFields] = useState<IniField[]>([]);
+  const [labels, setLabels] = useState<Record<string, string>>({});
   const [vals, setVals] = useState<Record<string, number>>({});
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [q, setQ] = useState('');
 
-  // Load the full constant list once. Uses hub.readConstantState which works
-  // offline (falls back to INI [ConstantsExtensions] defaultValue) so the
-  // settings can be opened and staged without an ECU connected.
+  // Resolve the dialog's own field set (with human labels) and read their
+  // current values — offline-capable via INI defaults.
   useEffect(() => {
-    const f = hub.listConstants();
+    const named = hub.resolveDialogFields(dialogName);
+    if (!named.length) {
+      setFields([]);
+      setVals({});
+      return;
+    }
+    const names = named.map((x) => x.name);
+    setLabels(Object.fromEntries(named.map((x) => [x.name, x.label])));
+    const byName = hub.def?.allByName;
+    const f = names
+      .map((n) => byName?.get(n))
+      .filter((x): x is IniField => !!x);
     setFields(f);
     (async () => {
       try {
-        const v = await hub.readConstantState();
+        const v = await hub.readConstantState(names);
         setVals(v);
       } catch {
         // leave blank; user can still type values (they'll be staged)
       }
     })();
-  }, [hub]);
+  }, [hub, dialogName]);
+
+  const dialog = hub.def?.dialogs.get(dialogName);
+  const title = dialog?.title || dialogName || 'Settings';
 
   const clamp = (f: IniField, x: number): number => {
     if (f.kind === 'bits' && f.bitLabels?.length) return Math.max(0, Math.min(f.bitLabels.length - 1, Math.round(x)));
@@ -58,7 +77,8 @@ export default function SettingsPanel({ hub, onError, onClose }: Props) {
     setBusy(true);
     let err = '';
     try {
-      const wrote = await hub.writeConstantState(vals);
+      const names = fields.map((f) => f.name);
+      const wrote = await hub.writeConstantState(vals, names);
       setDirty(false);
       onError(wrote
         ? 'Settings terkirim ke ECU (RAM) — Burn terpisah.'
@@ -71,13 +91,16 @@ export default function SettingsPanel({ hub, onError, onClose }: Props) {
     }
   };
 
-  const list = fields.filter((f) => !q.trim() || f.name.toLowerCase().includes(q.toLowerCase()));
+  const list = useMemo(
+    () => fields.filter((f) => !q.trim() || f.name.toLowerCase().includes(q.toLowerCase()) || (labels[f.name] || '').toLowerCase().includes(q.toLowerCase())),
+    [fields, q, labels],
+  );
   const burnOnly = () => onError('Burn settings page(s) not exposed yet — pakai Send lalu tombol Burn tabel di halaman.');
 
   return (
     <div className="settingsPanel">
       <div className="spHead">
-        <h2>⚙ Settings (constants) <span className="units">{fields.length} fields</span></h2>
+        <h2>⚙ {title} <span className="units">{fields.length} fields</span></h2>
         <button className="ghost" onClick={onClose}>✕</button>
       </div>
       <div className="spMode">
@@ -90,11 +113,14 @@ export default function SettingsPanel({ hub, onError, onClose }: Props) {
       <div className="spSearch">
         <input className="treeSearch" placeholder="cari pengaturan…" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
+      {dialog?.topicHelp && (
+        <div className="spHelp dim">ℹ {dialog.topicHelp}</div>
+      )}
       <div className="spGrid">
         {list.map((f) => (
           <label key={f.name} className="spField">
             <span className="spName" title={`${f.type} @${f.offset} · page ${f.page} · ${f.kind}`}>
-              {f.name} <small>{f.units}</small>
+              {labels[f.name] || f.name} <small>{f.units}</small>
             </span>
             {f.kind === 'bits' ? (
               <select value={num(f.name, f)} onChange={(e) => set(f.name, +e.target.value)}>
@@ -110,7 +136,7 @@ export default function SettingsPanel({ hub, onError, onClose }: Props) {
           </label>
         ))}
       </div>
-      {!list.length && <div className="dim" style={{ marginTop: 8 }}>Tidak ada field.</div>}
+      {!list.length && <div className="dim" style={{ marginTop: 8 }}>Tidak ada field untuk dialog ini.</div>}
       <div className="actions stickyActions spActions">
         <button onClick={saveAll} disabled={busy || !dirty}>💾 Send ke ECU {dirty ? '' : '(bersih)'}</button>
         <button className="warn" onClick={burnOnly} disabled={busy}>🔥 Burn</button>

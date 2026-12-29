@@ -6,6 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseIni } from '../src/lib/iniParser';
+import { resolveDialogFields } from '../src/lib/iniUtils';
 import { DemoHub } from '../src/lib/demoHub';
 
 const INI = `
@@ -94,6 +95,42 @@ await hub2.writeConstantState({ sparkMode: 2, nInjectors: 6 });
 const st1 = await hub2.readConstantState();
 check('offline staged: sparkMode=2', st1.sparkMode === 2);
 check('offline staged: nInjectors=6', st1.nInjectors === 6);
+
+// Dialog-based constants: a [UserDefined] dialog with a nested panel —
+// resolveDialogFields must flatten exactly its own fields (not all 400).
+const INI3 = `
+[MegaTune]
+signature = "speeduino dialog-test"
+
+[Constants]
+page = 1
+pageSize = 256
+algorithm = bits, U08, 0, [0], 1, 0, 0, 3, 0
+reqFuel = scalar, U08, 1, "ms", 0.1, 0, 0, 30, 1
+nCylinders = scalar, U08, 2, "", 1, 0, 1, 8, 0
+pinLayout = scalar, U08, 3, "", 1, 0, 0, 255, 0
+stoich = scalar, S16, 4, "AFR", 0.1, 0, 7, 18, 1
+otherConst = scalar, U08, 6, "", 1, 0, 0, 255, 0
+
+[UserDefined]
+dialog = injDialog, "Injection Setup", xAxis
+  field = "Control Algorithm", algorithm
+  field = "Required Fuel", reqFuel
+  checkbox = "Use stoich", stoich
+dialog = engineDialog, "Engine Constants", border
+  panel = injDialog, West
+  field = "Board Layout", pinLayout
+`;
+const def3 = parseIni(INI3);
+check('dialogs parsed', def3.dialogs.size === 2);
+check('dialog title', def3.dialogs.get('engineDialog')?.title === 'Engine Constants');
+const flat = resolveDialogFields('engineDialog', def3);
+check('engineDialog flattens panel+field -> 4', flat.length === 4);
+check('engineDialog contains reqFuel (from panel list)', flat.some((x) => x.name === 'reqFuel'));
+check('engineDialog contains algorithm (from panel list)', flat.some((x) => x.name === 'algorithm'));
+check('engineDialog contains pinLayout (own field)', flat.some((x) => x.name === 'pinLayout'));
+check('engineDialog excludes unrelated const', !flat.some((x) => x.name === 'otherConst'));
+check('panel labels carried', flat.find((x) => x.name === 'pinLayout')?.label === 'Board Layout');
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
