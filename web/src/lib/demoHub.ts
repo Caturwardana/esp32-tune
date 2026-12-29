@@ -10,7 +10,7 @@
 
 import { EcuDefinition, IniField } from './iniUtils';
 import { parseIni } from './iniParser';
-import { readArray, writeArray, encodeScalar, applyWrite } from './protocol';
+import { readArray, writeArray, encodeScalar, decodeScalar, applyWrite } from './protocol';
 import { decodeOch, RealtimeValues } from './realtime';
 import type { TableRef, AutotuneContext } from './hub';
 
@@ -248,6 +248,31 @@ export class DemoHub {
     if (!this.def) return null;
     const f = this.def.allByName.get(name);
     return f ? { field: f, page: f.page } : null;
+  }
+
+  // ---- constants (demo: in-memory pages) ----
+
+  async readConstant(page: number, offset: number, type: string, scale: number, translate: number): Promise<number> {
+    const data = this.pageData.get(page) || new Uint8Array(0);
+    return decodeScalar(data, type, offset) * scale + translate;
+  }
+
+  async writeConstant(page: number, offset: number, type: string, scale: number, translate: number, engineValue: number): Promise<void> {
+    let data = this.pageData.get(page);
+    if (!data) data = new Uint8Array(this.def?.pages.find((p) => p.page === page)?.size || 0);
+    encodeScalar(applyWrite({ scale, translate }, engineValue), type, data, offset);
+    this.pageData.set(page, data);
+  }
+
+  listConstants(): IniField[] {
+    const out: IniField[] = [];
+    if (!this.def) return out;
+    for (const p of this.def.pages) {
+      for (const f of p.fields) {
+        if (f.kind === 'scalar' || f.kind === 'bits') out.push(f);
+      }
+    }
+    return out.filter((f) => !/^(pad|reserved|unused)/i.test(f.name)).slice(0, 400);
   }
 
   /** Full AutoTune context from the in-memory pages (same logic as TuneHub). */

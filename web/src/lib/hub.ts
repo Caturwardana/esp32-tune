@@ -3,7 +3,7 @@
 
 import { EcuDefinition, IniField } from './iniUtils';
 import { parseIni } from './iniParser';
-import { EcuSession, WsBridge, EnvelopeDecoder, readArray, writeArray } from './protocol';
+import { EcuSession, WsBridge, EnvelopeDecoder, readArray, writeArray, decodeScalar, encodeScalar, applyWrite } from './protocol';
 import { decodeOch, RealtimeValues } from './realtime';
 
 export interface HubOptions {
@@ -41,6 +41,12 @@ export interface TunableHub {
   importTune(json: { pages: Record<number, number[]> }): Promise<void>;
   getTableRefByName(name: string): TableRef | null;
   buildAutotuneContext(requestedTable?: string): Promise<AutotuneContext>;
+  /** Read a scalar constant field's current engine value from its page. */
+  readConstant(page: number, offset: number, type: string, scale: number, translate: number): Promise<number>;
+  /** Write a scalar constant field's engine value into its page (RAM). */
+  writeConstant(page: number, offset: number, type: string, scale: number, translate: number, engineValue: number): Promise<void>;
+  /** All scalar/bits constant fields across pages (for a settings panel). */
+  listConstants(): IniField[];
 }
 
 export interface AutotuneContext {
@@ -211,6 +217,36 @@ export class TuneHub implements TunableHub {
     const f = this.def.allByName.get(name);
     if (!f) return null;
     return { field: f, page: f.page };
+  }
+
+  // ---- Constants / settings fields ----
+
+  async readConstant(page: number, offset: number, type: string, scale: number, translate: number): Promise<number> {
+    if (!this.session) throw new Error('Not connected');
+    let bytes = this.pageCache.get(page);
+    if (!bytes) bytes = await this.readTable(page);
+    return decodeScalar(bytes, type, offset) * scale + translate;
+  }
+
+  async writeConstant(page: number, offset: number, type: string, scale: number, translate: number, engineValue: number): Promise<void> {
+    if (!this.session) throw new Error('Not connected');
+    let bytes = this.pageCache.get(page);
+    if (!bytes) bytes = await this.readTable(page);
+    const data = new Uint8Array(bytes);
+    encodeScalar(applyWrite({ scale, translate }, engineValue), type, data, offset);
+    await this.session.writePage(page, data);
+    this.pageCache.set(page, data);
+  }
+
+  listConstants(): IniField[] {
+    const out: IniField[] = [];
+    if (!this.def) return out;
+    for (const p of this.def.pages) {
+      for (const f of p.fields) {
+        if (f.kind === 'scalar' || f.kind === 'bits') out.push(f);
+      }
+    }
+    return out.filter((f) => !/^(pad|reserved|unused)/i.test(f.name)).slice(0, 400);
   }
 
   /**

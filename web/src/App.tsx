@@ -6,6 +6,7 @@ import AnalogGauge from './components/AnalogGauge';
 import AutoTunePanel from './components/AutoTunePanel';
 import DatalogPanel from './components/DatalogPanel';
 import PresetDashboard, { type PresetId } from './components/PresetDashboard';
+import SettingsPanel from './components/SettingsPanel';
 import { displayChannel, type UnitPref } from './lib/units';
 import * as ops from './lib/tableOps';
 import './theme.css';
@@ -107,6 +108,7 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
   const [sel, setSel] = useState<[number, number][] | null>(null);
   const [locked, setLocked] = useState<Record<string, boolean>>({}); // "r,c" -> locked
   const [showRebin, setShowRebin] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const [preset, setPreset] = useState<PresetId>(() =>
     (localStorage.getItem('lt.preset') as PresetId) || 'basic');
   useEffect(() => { localStorage.setItem('lt.preset', preset); }, [preset]);
@@ -440,6 +442,14 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
           <MenuTree
             def={def}
             onOpenTable={openTable}
+            onOpenSpecial={(label, special) => {
+              // std_constants / std_realtime → settings panel; others noted.
+              if (special === 'std_constants' || special === 'std_realtime' || /constant|setting/i.test(label)) {
+                setShowSettings(true);
+              } else {
+                setError(`Panel '${special || label}' belum di-port + belum dibuka di mobile — aktif di desktop LibreTune.`);
+              }
+            }}
             activeName={activeTable?.field.name}
             allTables={tables}
           />
@@ -589,14 +599,23 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
           onClose={() => setShowDatalog(false)}
         />
       )}
+
+      {showSettings && hub && (
+        <SettingsPanel
+          hub={hub}
+          onError={(m) => setError(m)}
+          onClose={() => setShowSettings(false)}
+        />
+      )}
     </div>
   );
 }
 
 // Sidebar category tree from INI [Menu] (mirrors LibreTune sidebar).
-function MenuTree({ def, onOpenTable, activeName, allTables }: {
+function MenuTree({ def, onOpenTable, onOpenSpecial, activeName, allTables }: {
   def: EcuDefinition | null;
   onOpenTable: (t: TableRef) => void;
+  onOpenSpecial: (label: string, special: string) => void;
   activeName?: string;
   allTables: TableRef[];
 }) {
@@ -643,16 +662,25 @@ function MenuTree({ def, onOpenTable, activeName, allTables }: {
         );
       }
       const tbl = n.type === 'table' && n.ref ? resolveMenuItem(n.ref, nameLookup) : null;
+      const isSpecial = n.type === 'special' || !!n.special;
       return (
         <li key={n.id} className={tbl && activeName === tbl.field.name ? 'on' : ''}>
-          <button
-            disabled={!tbl}
-            title={tbl ? '' : (n.special ? 'built-in: ' + n.special : 'dialog/panel (belum di-buka di mobile)')}
-            onClick={() => tbl && onOpenTable(tbl)}>
-            {n.label}
-            {tbl && <small>p{tbl.page} {tbl.field.shape?.join('x')}</small>}
-            {!tbl && <small className="dim">·</small>}
-          </button>
+          {isSpecial ? (
+            <button onClick={() => onOpenSpecial(n.label, n.special || '')}
+              title={'built-in: ' + (n.special || '')}>
+              {n.label}
+              <small className="dim">⚙</small>
+            </button>
+          ) : (
+            <button
+              disabled={!tbl}
+              title={tbl ? '' : (n.special ? 'built-in: ' + n.special : 'dialog/panel (belum di-buka di mobile)')}
+              onClick={() => tbl && onOpenTable(tbl)}>
+              {n.label}
+              {tbl && <small>p{tbl.page} {tbl.field.shape?.join('x')}</small>}
+              {!tbl && <small className="dim">·</small>}
+            </button>
+          )}
         </li>
       );
     });
