@@ -97,6 +97,8 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
   const [grid, setGrid] = useState<number[][]>([]);
   const [xLabels, setXLabels] = useState<string[]>([]);
   const [yLabels, setYLabels] = useState<string[]>([]);
+  const [xUnits, setXUnits] = useState('');
+  const [yUnits, setYUnits] = useState('');
   const [xBins, setXBins] = useState<number[]>([]);
   const [yBins, setYBins] = useState<number[]>([]);
   const [iniStatus, setIniStatus] = useState('not loaded');
@@ -231,16 +233,18 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
       const oneD = pageFields.filter((f) => f.kind === 'array' && f.shape?.length === 1);
       const rows = g.length;
       const cols = g[0]?.length || 0;
-      const better: string[] = [];
-      for (const f of oneD) {
-        const n = f.shape?.[0] || 0;
-        if (n === rows || n === cols) better.push(f.name);
-      }
-      // Put the RPM-like bin in X, load-like in Y (best effort by name).
-      const rpmLike = better.find((n) => /rpm|rpmbin/i.test(n));
-      const loadLike = better.find((n) => /load|map|tps/i.test(n) && n !== rpmLike);
-      setXLabels([...(rpmLike ? [rpmLike] : []), ...better.filter((n) => n !== rpmLike && n !== loadLike)]);
-      setYLabels(loadLike ? [loadLike] : []);
+      // order candidate bins with the RPM-like on first position for X and
+      // load-like for Y, then everything else by total-count match
+      const byCount = (n: number) => oneD.filter((f) => (f.shape?.[0] || 0) === n);
+      const rpmLike = byCount(cols).find((f) => /rpm|rpmbin/i.test(f.name));
+      const loadLike = byCount(rows).find((f) => /load|map|tps/i.test(f.name) && f.name !== rpmLike?.name);
+      const xCand = [rpmLike, ...byCount(cols).filter((f) => f !== rpmLike)].filter(Boolean) as typeof oneD;
+      const yCand = [loadLike, ...byCount(rows).filter((f) => f !== loadLike)].filter(Boolean) as typeof oneD;
+      setXUnits(axisUnitFor(xCand[0]?.name, xCand[0]?.units));
+      setYUnits(axisUnitFor(yCand[0]?.name, yCand[0]?.units));
+      // axis legend: name + unit of the dominant axis entry
+      setXLabels(xCand.map((f) => f.name));
+      setYLabels(yCand.map((f) => f.name));
       // numeric bins for follow-mode + real axis labels
       const readBin = async (name: string): Promise<number[]> => {
         const f = pageFields.find((x) => x.name === name);
@@ -248,8 +252,8 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
         const g2 = await hub!.readTableGrid({ field: f, page: t.page });
         return g2.map((r) => r[0]);
       };
-      const rx = rpmLike ? await readBin(rpmLike) : [];
-      const ry = loadLike ? await readBin(loadLike) : [];
+      const rx = rpmLike ? await readBin(rpmLike.name) : [];
+      const ry = loadLike ? await readBin(loadLike.name) : [];
       setXBins(rx.length === cols ? rx : []);
       setYBins(ry.length === rows ? ry : []);
     } catch (e) {
@@ -263,6 +267,10 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
   const openCurve = async (c: CurveRef) => {
     setCurve(c);
     setActiveTable(null);
+    setXLabels([]);
+    setYLabels([]);
+    setXUnits('');
+    setYUnits('');
     try {
       const d = await hub!.readCurve(c.name);
       setCurveData({ x: d.xBins, y: d.yBins });
@@ -569,7 +577,7 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
                   <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} />
                 </label>
                 <span className="axisHintTxt">
-                  X: {xLabels[0] || 'RPM-axis'} · Y: {yLabels[0] || 'Load-axis'}
+                  X: {xLabels[0] || 'RPM-axis'}{xUnits ? ` [${xUnits}]` : ''} · Y: {yLabels[0] || 'Load-axis'}{yUnits ? ` [${yUnits}]` : ''}
                 </span>
               </div>
               <TableGrid
@@ -578,6 +586,8 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
                 field={activeTable.field}
                 xLabels={xLabels}
                 yLabels={yLabels}
+                xUnits={xUnits}
+                yUnits={yUnits}
                 xBins={xBins}
                 yBins={yBins}
                 follow={follow}
@@ -905,18 +915,39 @@ function resolveMenuItem(ref: string, lookup: Map<string, TableRef>, tableDefs?:
   return resolved ? lookup.get(resolved) ?? null : null;
 }
 
+// Convert a bin field's (possibly expression) unit into a readable axis unit.
+// TunerStudio INIs often put `{bitStringValue(algorithmUnits, algorithm)}` in
+// the axis units slot — an expression, not a literal. For those we show a
+// familiar label derived from the bin's channel name so the table never shows
+// raw `{...}` noise.
+function axisUnitFor(name: string | undefined, units: string | undefined): string {
+  const u = (units || '').trim();
+  if (u && !u.startsWith('{')) return u;
+  const n = (name || '').toLowerCase();
+  if (/rpm/.test(n)) return 'RPM';
+  if (/map/.test(n)) return 'kPa';
+  if (/tps/.test(n)) return 'TPS %';
+  if (/load/.test(n)) return 'Load';
+  if (/inj|pw|duration/.test(n)) return 'ms';
+  if (/adv|timing|deg/.test(n)) return '°';
+  if (/duty/.test(n)) return '%';
+  return '—';
+}
+
 function formatVal(v: any): string {
   if (typeof v === 'number') return Number.isInteger(v) ? String(v) : v.toFixed(1);
   if (typeof v === 'boolean') return v ? 'ON' : 'OFF';
   return String(v ?? '—');
 }
 
-function TableGrid({ grid, onCell, field, xLabels, yLabels, follow, lp, onSelect, xBins, yBins, active, sel, locked, onSelChange }: {
+function TableGrid({ grid, onCell, field, xLabels, yLabels, xUnits, yUnits, follow, lp, onSelect, xBins, yBins, active, sel, locked, onSelChange }: {
   grid: number[][];
   onCell: (r: number, c: number, v: number) => void;
   field: IniField;
   xLabels: string[];
   yLabels: string[];
+  xUnits: string;
+  yUnits: string;
   follow: boolean;
   lp: { r: number; c: number } | null;
   onSelect: (r: number, c: number) => void;
@@ -982,6 +1013,20 @@ function TableGrid({ grid, onCell, field, xLabels, yLabels, follow, lp, onSelect
       onPointerCancel={() => { selAnchor.current = null; }}>
       <table className="tbl">
         <thead>
+          {/* Axis identity row: what X means + its unit, across every column. */}
+          <tr className="axisRow">
+            <th className="corner axisTag">
+              <span className="axName">{yLabels[0] || 'Y'}</span>
+              {yUnits ? <span className="axUnit">{yUnits}</span> : null}
+              <span className="axSep">↨</span>
+              <span className="axName">{xLabels[0] || 'X'}</span>
+              {xUnits ? <span className="axUnit">{xUnits}</span> : null}
+            </th>
+            <th colSpan={cols} className="axisTag">
+              <span className="axName">{xLabels[0] || 'X'}</span>
+              {xUnits ? <span className="axUnit">{xUnits}</span> : null}
+            </th>
+          </tr>
           <tr>
             <th className="corner">Y\\X</th>
             {Array.from({ length: cols }).map((_, c) => (
@@ -994,7 +1039,7 @@ function TableGrid({ grid, onCell, field, xLabels, yLabels, follow, lp, onSelect
         <tbody>
           {grid.map((row, r) => (
             <tr key={r}>
-              <th className={lp && lp.r === r ? 'live' : ''}>
+              <th className={(lp && lp.r === r ? 'live' : '')}>
                 {yBins[r] !== undefined ? num2str(yBins[r]) : r + 1}
               </th>
               {row.map((_, c) => cellAt(r, c))}

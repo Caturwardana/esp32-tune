@@ -224,6 +224,25 @@ table.tbl th {
 }
 table.tbl th.live { background: color-mix(in srgb, var(--info, #58a6ff) 25%, var(--table-header-bg, #161b22)); color: var(--info, #58a6ff); }
 table.tbl th.corner { position: sticky; left: 0; z-index: 2; background: var(--table-axis-bg, #161b22); }
+/* Axis identity row: name + unit of each table axis, pinned and readable. */
+table.tbl tr.axisRow th.axisTag {
+  background: color-mix(in srgb, var(--table-axis-bg, #161b22) 80%, var(--bg-selected, #1f6feb));
+  color: var(--text-primary, #d1d9e0);
+  padding: 5px 8px;
+  font-weight: 700;
+  text-transform: none;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+table.tbl tr.axisRow th.corner { position: sticky; left: 0; z-index: 3; }
+table.tbl .axName { font-size: 12px; }
+table.tbl .axUnit {
+  font-size: 10px; color: var(--accent, #f78166); font-weight: 600;
+  margin-left: 4px;
+  background: color-mix(in srgb, var(--accent, #f78166) 14%, transparent);
+  border-radius: 8px; padding: 0 5px;
+}
+table.tbl .axSep { margin: 0 6px; color: var(--text-muted, #8b949e); font-weight: 400; }
 table.tbl td {
   border: 1px solid var(--table-grid-line, #21262d); padding: 8px 6px; text-align: center;
   color: var(--text-primary, #d1d9e0); font-variant-numeric: tabular-nums; font-size: 13px;

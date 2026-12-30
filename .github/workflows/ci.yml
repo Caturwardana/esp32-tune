@@ -72,6 +72,9 @@ jobs:
       - name: Test — versioning (snapshotId / diffBetween)
         run: npm run test:versioning
 
+      - name: Test — axis identity (every table shows X/Y name + unit)
+        run: npm run test:axisid
+
       - name: Audit — [Menu] coverage (every leaf opens in the app)
         run: npm run test:menu
 
