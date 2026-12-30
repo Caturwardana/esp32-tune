@@ -456,16 +456,24 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
   return (
     <div className="app">
       <header>
-        <h1>⚡ LibreTune Mobile</h1>
-        <span className={state === 'connected' ? 'chip ok' : 'chip'}>{state || 'idle'}</span>
+        <div className="brand">
+          <span className="logo">⚡</span>
+          <div className="brandTxt">
+            <h1>LibreTune <em>Mobile</em></h1>
+            <span className="tagline">Tune di jalan · Nol PC</span>
+          </div>
+        </div>
+        <span className={`chip state ${state}`} title="Koneksi ke ESP32">
+          <span className={`dot ${state === 'connected' ? 'pulse' : ''}`} />{state || 'idle'}
+        </span>
         <select className="menuBtn" title="Theme"
           value={theme} onChange={(e) => setTheme(e.target.value)}>
           {THEMES.map((t) => <option key={t} value={t}>{t}</option>)}
         </select>
         <select className="menuBtn" title="Units"
           value={unitPref} onChange={(e) => setUnitPref(e.target.value as UnitPref)}>
-          <option value="metric">Metric (°C/kPa/AFR)</option>
-          <option value="imperial">Imperial (°F/psi/λ)</option>
+          <option value="metric">Metric</option>
+          <option value="imperial">Imperial</option>
         </select>
         {/* INI version picker — stored on the ESP32 flash (multi-INI). */}
         <select className="menuBtn" title="Versi INI (ECU)"
@@ -473,7 +481,7 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
           {iniList.length ? (
             iniList.map((e) => <option key={e.name} value={e.name}>{e.name}</option>)
           ) : (
-            <option value="speeduino">speeduino (bawaan)</option>
+            <option value="speeduino">speeduino</option>
           )}
         </select>
         <button className="menuBtn" title="Kelola INI versi (upload/import/hapus)"
@@ -616,16 +624,26 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
               )}
               <div className="actions stickyActions">
                 <button onClick={applyTable} disabled={busy || !dirty}
-                  className={dirty ? '' : 'muted'}>{dirty ? '💾 Send ke ECU' : '💾 Send ke ECU'}</button>
+                  className={dirty ? '' : 'muted'}>{'💾 Send ke ECU'}</button>
                 <button className="warn" onClick={burn} disabled={busy}>🔥 Burn {activeTable.page}</button>
               </div>
               {dirty && <div className="dirtyNote">Ada perubahan belum dikirim — Send ke ECU dulu, lalu Burn.</div>}
             </>
           ) : (
-            <div className="placeholder">
-              {state === 'connected'
-                ? 'Pilih tabel di kiri untuk mulai tuning.'
-                : 'Hubungkan ke ESP32 untuk mulai. Dashboard realtime otomatis tampil saat Connected.'}
+            <div className="welcome">
+              <div className="wIcon">🔌</div>
+              <h2>{state === 'connected' ? 'Pilih tabel untuk mulai' : 'Selamat datang di LibreTune Mobile'}</h2>
+              {state === 'connected' ? (
+                <p className="dim">Semua tabel &amp; kurva dari INI aktif tersedia di menu kiri. Pilih satu untuk tuning.</p>
+              ) : (
+                <>
+                  <p className="dim">Hubungkan ke ESP32-mu untuk mulai tuning — atau coba <b>Demo</b> tanpa hardware.</p>
+                  <div className="wActions">
+                    <button className="btnPrimary" onClick={onConnect}>Connect ke ESP32</button>
+                    <button className="btnGhost" onClick={startDemo}>▶ Coba Demo</button>
+                  </div>
+                </>
+              )}
             </div>
           )}
 
@@ -652,7 +670,7 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
 
       {/* Status bar — LibreTune bottom chrome (live values + dirty state) */}
       <div className="statusbar">
-        <span className="sbItem sbLive">● {state === 'connected' ? 'LIVE' : state || 'idle'}</span>
+        <span className="sbItem sbLive"><span className="pulse" />{state === 'connected' ? 'LIVE' : state || 'idle'}</span>
         <span className="sbItem">RPM {num2str(rt('rpm'))}</span>
         <span className="sbItem">MAP {num2str(rt('map'))} {
           displayChannel('map', 1, unitPref).unit || 'kPa'}</span>

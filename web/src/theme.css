@@ -5,11 +5,11 @@
   --font-mono: 'IBM Plex Mono', ui-monospace, Consolas, 'Courier New', monospace;
   --space-1: 2px; --space-2: 4px; --space-3: 6px; --space-4: 8px; --space-5: 12px;
   --space-6: 16px; --space-7: 20px; --space-8: 24px;
-  --radius-sm: 2px; --radius-md: 3px; --radius-lg: 4px;
-  --shadow-sm: 0 1px 2px rgba(0,0,0,.3);
-  --shadow-md: 0 2px 4px rgba(0,0,0,.4);
-  --shadow-lg: 0 4px 8px rgba(0,0,0,.5);
-  --shadow-dropdown: 0 4px 12px rgba(0,0,0,.6);
+  --radius-sm: 6px; --radius-md: 10px; --radius-lg: 14px; --radius-pill: 999px;
+  --shadow-sm: 0 1px 3px rgba(0,0,0,.28);
+  --shadow-md: 0 4px 14px rgba(0,0,0,.32);
+  --shadow-lg: 0 14px 40px rgba(0,0,0,.42);
+  --shadow-dropdown: 0 8px 28px rgba(0,0,0,.45);
   --transition-fast: .1s ease; --transition-normal: .2s ease; --transition-slow: .3s ease;
   --heatmap-stop-0: #0000ff; --heatmap-stop-1: #00ffff;
   --heatmap-stop-2: #00ff00; --heatmap-stop-3: #ffff00;

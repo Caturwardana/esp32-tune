@@ -2,31 +2,34 @@
 .imOverlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.55);
+  background: rgba(4, 6, 10, 0.6);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   z-index: 120;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 12px;
+  padding: 14px;
+  animation: imFade var(--transition-normal, .2s ease);
 }
+@keyframes imFade { from { opacity: 0; } to { opacity: 1; } }
 .imModal {
-  background: var(--panel, #161a20);
-  border: 1px solid var(--border, #2a2f38);
-  border-radius: 12px;
+  background: var(--bg-elevated, #161a20);
+  border: 1px solid var(--border-default, #3a4048);
+  border-radius: var(--radius-lg, 14px);
   width: min(92vw, 520px);
   max-height: 85vh;
   overflow: auto;
-  padding: 14px;
+  padding: 16px;
   display: flex;
   flex-direction: column;
   gap: 12px;
+  box-shadow: var(--shadow-lg);
+  animation: imPop var(--transition-normal, .2s ease);
 }
-.imHead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.imHead h2 { margin: 0; font-size: 1rem; }
+@keyframes imPop { from { transform: translateY(8px) scale(.98); opacity: 0; } to { transform: none; opacity: 1; } }
+.imHead { display: flex; align-items: center; justify-content: space-between; }
+.imHead h2 { margin: 0; font-size: 1.05rem; }
 .imList {
   list-style: none;
   margin: 0;
@@ -41,50 +44,56 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 10px;
-  border: 1px solid var(--border, #2a2f38);
-  border-radius: 8px;
-  background: var(--bg-elev, #101318);
+  padding: 9px 11px;
+  border: 1px solid var(--border-default, #3a4048);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--bg-surface, #101318);
+  transition: border-color var(--transition-fast, .1s ease);
 }
-.imList li.active { border-color: #3a8f5a; background: rgba(58, 143, 90, 0.08); }
-.imName { font-weight: 600; flex: 1; display: flex; align-items: center; gap: 8px; }
+.imList li:hover { border-color: var(--border-strong, #586069); }
+.imList li.active {
+  border-color: color-mix(in srgb, var(--success, #3a8f5a) 60%, transparent);
+  background: color-mix(in srgb, var(--success, #3a8f5a) 10%, transparent);
+  box-shadow: inset 3px 0 0 var(--success, #3a8f5a);
+}
+.imName { font-weight: 600; flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .imActions { display: flex; gap: 6px; }
-.imUpload {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
+.imUpload { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .imUrl { display: flex; gap: 6px; }
 .imUrl input {
   flex: 1;
   min-width: 0;
-  padding: 8px;
-  border-radius: 8px;
-  border: 1px solid var(--border, #2a2f38);
-  background: var(--bg-elev, #101318);
-  color: var(--text, #e8eef2);
+  padding: 9px 11px;
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid var(--border-default, #3a4048);
+  background: var(--bg-input, #101318);
+  color: var(--text-primary, #e8eef2);
 }
-.imNameRow {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
+.imUrl input:focus { outline: 2px solid color-mix(in srgb, var(--border-focus, #58a6ff) 40%, transparent); border-color: var(--border-focus, #58a6ff); }
+.imNameRow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .imNameRow input[type="text"] {
-  padding: 6px 8px;
-  border-radius: 8px;
-  border: 1px solid var(--border, #2a2f38);
-  background: var(--bg-elev, #101318);
-  color: var(--text, #e8eef2);
+  padding: 7px 9px;
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid var(--border-default, #3a4048);
+  background: var(--bg-input, #101318);
+  color: var(--text-primary, #e8eef2);
 }
-.tiny { font-size: 0.75rem; line-height: 1.4; }
+.tiny { font-size: 0.75rem; line-height: 1.5; }
 .btn-file {
   display: inline-block;
-  padding: 8px 12px;
-  border-radius: 8px;
-  background: var(--accent, #2f6feb);
+  padding: 9px 14px;
+  border-radius: var(--radius-sm, 6px);
+  background: var(--primary, #2f6feb);
   color: #fff;
   cursor: pointer;
   font-size: 0.85rem;
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+  transition: filter var(--transition-fast, .1s ease);
+}
+.btn-file:hover { filter: brightness(1.1); }
+.chip.ok {
+  background: color-mix(in srgb, var(--success, #3a8f5a) 14%, transparent);
+  border-color: color-mix(in srgb, var(--success, #3a8f5a) 55%, transparent);
+  color: var(--success, #3a8f5a);
 }
