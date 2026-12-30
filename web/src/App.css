@@ -236,6 +236,17 @@ table.tbl tr.axisRow th.axisTag {
 }
 table.tbl tr.axisRow th.corner { position: sticky; left: 0; z-index: 3; }
 table.tbl .axName { font-size: 12px; }
+/* Y axis written vertically down the left edge (bottom-to-top, like a real Y
+   axis). The corner header also gets a touch more width so the rotated text
+   has breathing room, but stays slim enough not to push the grid over. */
+table.tbl tr.axisRow th.corner.axisTag { width: 20px; min-width: 20px; padding: 6px 2px; }
+table.tbl .axYVert {
+  display: inline-flex; flex-direction: column; align-items: center; gap: 4px;
+  writing-mode: vertical-rl; transform: rotate(180deg);
+  white-space: nowrap;
+}
+table.tbl .axYVert .axUnit { margin-left: 0; margin-top: 2px; display: inline-block; }
+table.tbl .axYVert .axName { font-size: 12px; letter-spacing: 0.04em; }
 table.tbl .axUnit {
   font-size: 10px; color: var(--accent, #f78166); font-weight: 600;
   margin-left: 4px;

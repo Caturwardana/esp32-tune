@@ -1013,14 +1013,14 @@ function TableGrid({ grid, onCell, field, xLabels, yLabels, xUnits, yUnits, foll
       onPointerCancel={() => { selAnchor.current = null; }}>
       <table className="tbl">
         <thead>
-          {/* Axis identity row: what X means + its unit, across every column. */}
+          {/* Axis identity row: X runs across the top; Y is written vertically
+              down the left edge, like a real Y axis. */}
           <tr className="axisRow">
             <th className="corner axisTag">
-              <span className="axName">{yLabels[0] || 'Y'}</span>
-              {yUnits ? <span className="axUnit">{yUnits}</span> : null}
-              <span className="axSep">↨</span>
-              <span className="axName">{xLabels[0] || 'X'}</span>
-              {xUnits ? <span className="axUnit">{xUnits}</span> : null}
+              <span className="axYVert">
+                <span className="axName">{yLabels[0] || 'Y'}</span>
+                {yUnits ? <span className="axUnit">{yUnits}</span> : null}
+              </span>
             </th>
             <th colSpan={cols} className="axisTag">
               <span className="axName">{xLabels[0] || 'X'}</span>
