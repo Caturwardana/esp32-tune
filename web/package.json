@@ -17,6 +17,8 @@
     "test:lib": "npx tsx scripts/lib-test.mts",
     "test:inistore": "npx tsx scripts/verify-inistore.mts",
     "test:bulkstep": "npx tsx scripts/verify-bulkstep.mts",
+    "test:versioning": "npx tsx scripts/versioning-test.mts",
+    "test:menu": "npx tsx scripts/menu-audit.mts",
     "test": "npm run test:protocol && npm run test:ini && npm run test:autotune && npm run test:datalog && npm run test:lib && npm run test:curve && npm run test:inistore && npm run test:bulkstep"
   },
   "dependencies": {

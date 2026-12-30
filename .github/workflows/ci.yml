@@ -5,13 +5,16 @@ on:
     branches: [main, master]
   pull_request:
 
-# The web app + protocol logic is the primary surface: build it and run the
-# full test suite (protocol wire-format, INI parser, AutoTune math, Datalog).
+# Primary surface is the web app + protocol logic: build it and run the FULL
+# test suite (protocol wire-format, INI parser, table/lib math, AutoTune,
+# Datalog, curve editor, multi-INI store, bulk-step clamp) plus the [Menu]
+# coverage audit (everything in the reference INI must open in the app).
 # The firmware sketch is also compile-checked, but toolchain noise from the
 # Arduino ESP32 core must never block web CI, so that job is best-effort.
+
 jobs:
   web:
-    name: Web — typecheck, build & test
+    name: Web — typecheck, build & full test
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -35,9 +38,12 @@ jobs:
       - name: Build (tsc + vite)
         run: npm run build
 
-      - name: Build firmware data bundle
+      - name: Build firmware data bundle (gzip pack of INI + web assets)
         run: npm run build:data
         # verifies the reference speeduino.ini is present and gz-packs cleanly
+
+      # If your npm version resolves ranges in package-lock, this also
+      # smoke-tests that every declared script runs from a clean install.
 
       - name: Test — protocol wire format
         run: npm run test:protocol
@@ -45,11 +51,29 @@ jobs:
       - name: Test — INI parser
         run: npm run test:ini
 
+      - name: Test — table/lib math (units, tableOps)
+        run: npm run test:lib
+
       - name: Test — AutoTune math
         run: npm run test:autotune
 
       - name: Test — Datalog
         run: npm run test:datalog
+
+      - name: Test — Curve editor
+        run: npm run test:curve
+
+      - name: Test — multi-INI store (gzip round-trip vs firmware API)
+        run: npm run test:inistore
+
+      - name: Test — bulk raise/lower block clamp
+        run: npm run test:bulkstep
+
+      - name: Test — versioning (snapshotId / diffBetween)
+        run: npm run test:versioning
+
+      - name: Audit — [Menu] coverage (every leaf opens in the app)
+        run: npm run test:menu
 
   firmware-compile:
     name: Firmware — Arduino compile check

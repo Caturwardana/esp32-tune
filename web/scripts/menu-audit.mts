@@ -71,3 +71,5 @@ sweep(def.menuTree);
 console.log('COVERED:', covered.length);
 console.log('MISSING:', missing.length);
 for (const m of missing) console.log('  -', m);
+// Gate: any unreachable [Menu] leaf fails the audit (CI turns this into a red).
+if (missing.length > 0) process.exit(1);
