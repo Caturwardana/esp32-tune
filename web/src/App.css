@@ -236,10 +236,16 @@ table.tbl tr.axisRow th.axisTag {
 }
 table.tbl tr.axisRow th.corner { position: sticky; left: 0; z-index: 3; }
 table.tbl .axName { font-size: 12px; }
-/* Y axis written vertically down the left edge (bottom-to-top, like a real Y
-   axis). The corner header also gets a touch more width so the rotated text
-   has breathing room, but stays slim enough not to push the grid over. */
-table.tbl tr.axisRow th.corner.axisTag { width: 20px; min-width: 20px; padding: 6px 2px; }
+/* Y axis: one merged column on the far left, pinned, running the full height
+   of the table with the label written vertically (bottom-to-top, like a real
+   Y axis). The row-label header (bin values per row) sticks to the left too,
+   directly right of the Y-axis column. */
+table.tbl th.yAxisCol {
+  position: sticky; left: 0; z-index: 4;
+  width: 26px; min-width: 26px; padding: 8px 2px;
+  background: color-mix(in srgb, var(--table-axis-bg, #161b22) 78%, var(--bg-selected, #1f6feb));
+  border-right: 1px solid var(--border-default, #484f58);
+}
 table.tbl .axYVert {
   display: inline-flex; flex-direction: column; align-items: center; gap: 4px;
   writing-mode: vertical-rl; transform: rotate(180deg);
@@ -247,6 +253,12 @@ table.tbl .axYVert {
 }
 table.tbl .axYVert .axUnit { margin-left: 0; margin-top: 2px; display: inline-block; }
 table.tbl .axYVert .axName { font-size: 12px; letter-spacing: 0.04em; }
+/* Row-label (Y bin) header: pinned to the left, directly right of Y axis. */
+table.tbl th.lead {
+  position: sticky; left: 26px; z-index: 2; min-width: 44px; text-align: center;
+  background: var(--table-axis-bg, #161b22);
+}
+table.tbl th.lead.live { background: color-mix(in srgb, var(--info, #58a6ff) 25%, var(--table-axis-bg, #161b22)); color: var(--info, #58a6ff); }
 table.tbl .axUnit {
   font-size: 10px; color: var(--accent, #f78166); font-weight: 600;
   margin-left: 4px;

@@ -1013,10 +1013,11 @@ function TableGrid({ grid, onCell, field, xLabels, yLabels, xUnits, yUnits, foll
       onPointerCancel={() => { selAnchor.current = null; }}>
       <table className="tbl">
         <thead>
-          {/* Axis identity row: X runs across the top; Y is written vertically
-              down the left edge, like a real Y axis. */}
+          {/* Leftmost column carries the whole Y axis: one merged cell that runs
+              the full height of the table, Y written vertically down it. X is
+              a single label row spanning all data columns above the grid. */}
           <tr className="axisRow">
-            <th className="corner axisTag">
+            <th rowSpan={grid.length + 2} className="corner axisTag yAxisCol">
               <span className="axYVert">
                 <span className="axName">{yLabels[0] || 'Y'}</span>
                 {yUnits ? <span className="axUnit">{yUnits}</span> : null}
@@ -1039,7 +1040,7 @@ function TableGrid({ grid, onCell, field, xLabels, yLabels, xUnits, yUnits, foll
         <tbody>
           {grid.map((row, r) => (
             <tr key={r}>
-              <th className={(lp && lp.r === r ? 'live' : '')}>
+              <th className={'lead' + (lp && lp.r === r ? ' live' : '')}>
                 {yBins[r] !== undefined ? num2str(yBins[r]) : r + 1}
               </th>
               {row.map((_, c) => cellAt(r, c))}
