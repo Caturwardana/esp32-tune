@@ -280,7 +280,10 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
 
   const setCell = (r: number, c: number, value: number) => {
     if (!grid) return;
-    const next = grid.map((row, ri) => (ri === r ? row.map((v, ci) => (ci === c ? value : v)) : row));
+    const f = activeTable?.field;
+    let v = value;
+    if (f && f.hi > f.lo) v = Math.max(f.lo, Math.min(f.hi, v));
+    const next = grid.map((row, ri) => (ri === r ? row.map((cell, ci) => (ci === c ? v : cell)) : row));
     pushHist();
     setGrid(next);
     setDirty(true);
@@ -320,7 +323,12 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
     if (!grid) return;
     const cells = selCells();
     if (!cells.length) return;
-    const next = fn(grid);
+    let next = fn(grid);
+    // Clamp result to the field's valid range so bulk ops never escape bounds.
+    const f = activeTable?.field;
+    if (f && f.hi > f.lo) {
+      next = next.map((row) => row.map((v) => Math.max(f.lo, Math.min(f.hi, v))));
+    }
     // bump dirty only if something changed
     pushHist();
     setDirty(true);
@@ -333,6 +341,10 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
     applyOp((g) => ops.addOffset(g, selCells(), v), 'addOffset');
   const opScale = (v: number) =>
     applyOp((g) => ops.scale(g, selCells(), v), 'scale');
+  // Bulk raise/lower the whole selection by a fixed (small) increment —
+  // the "raise/lower several cells at once" gesture for a block.
+  const opBulkStep = (step: number) =>
+    applyOp((g) => ops.addOffset(g, selCells(), step), `bulkStep${step}`);
   const opInterpolate = () =>
     applyOp((g) => ops.interpolate(g, selCells()), 'interpolate');
   const opSmooth = (v: number) =>
@@ -585,6 +597,7 @@ export default function App({ iniUrl = '/speeduino.ini' }: Props) {
                 onSetEqual={opSetEqual}
                 onAddOffset={opAddOffset}
                 onScale={opScale}
+                onBulkStep={opBulkStep}
                 onInterpolate={opInterpolate}
                 onSmooth={opSmooth}
                 onLock={onLock}
@@ -927,7 +940,7 @@ function TableGrid({ grid, onCell, field, xLabels, yLabels, follow, lp, onSelect
   const selAnchor = useRef<[number, number] | null>(null);
   const rectOf = (r0: number, c0: number, r1: number, c1: number): [number, number][] =>
     [[Math.min(r0, r1), Math.min(c0, c1)], [Math.max(r0, r1), Math.max(c0, c1)]] as [number, number][];
-  const normSel = (s: [number, number][]): [number, number][] => {
+  const normSel = (s: [number, number][] | null): [number, number][] | null => {
     if (!s || s.length < 2) return s;
     return rectOf(s[0][0], s[0][1], s[1][0], s[1][1]);
   };
@@ -944,7 +957,7 @@ function TableGrid({ grid, onCell, field, xLabels, yLabels, follow, lp, onSelect
     return (
       <td key={c}
         className={`cell${isActive ? ' active' : ''}${isSel ? ' sel' : ''}${isLocked ? ' locked' : ''}`}
-        style={{ background: valueHeat(grid[r][c], lo, hi) || 'transparent' }}
+        style={{ background: valueHeat(grid[r][c], lo, hi) || 'transparent', touchAction: 'none' }}
         onPointerDown={(e) => {
           e.preventDefault();
           onSelect(r, c);
@@ -964,7 +977,9 @@ function TableGrid({ grid, onCell, field, xLabels, yLabels, follow, lp, onSelect
   };
 
   return (
-    <div className="tableWrap" onPointerUp={() => { selAnchor.current = null; }}>
+    <div className="tableWrap" onPointerUp={() => { selAnchor.current = null; onSelChange(normSel(sel)); }}
+      style={{ userSelect: 'none', WebkitUserSelect: 'none' }}
+      onPointerCancel={() => { selAnchor.current = null; }}>
       <table className="tbl">
         <thead>
           <tr>
@@ -1035,13 +1050,14 @@ function CellToolbar({ value, onStep, onClear, xLabel, yLabel, xBin, yBin, row, 
 
 // Table operations toolbar — port of LibreTune's table editor operations.
 // Each op targets the current selection (or active cell when nothing selected).
-function TableOpsBar({ active, disabled, onSetEqual, onAddOffset, onScale, onInterpolate, onSmooth, onLock, onClearSel, onRebin, onUndo, onRedo, onCopy, onPaste, canUndo, canRedo, hasClip, lockedCount, hasUnsaved }: {
+function TableOpsBar({ active, disabled, onSetEqual, onAddOffset, onScale, onBulkStep, onInterpolate, onSmooth, onLock, onClearSel, onRebin, onUndo, onRedo, onCopy, onPaste, canUndo, canRedo, hasClip, lockedCount, hasUnsaved }: {
   active: boolean;
   disabled: boolean;
   hasUnsaved: boolean;
   onSetEqual: (v: number) => void;
   onAddOffset: (v: number) => void;
   onScale: (v: number) => void;
+  onBulkStep: (step: number) => void;
   onInterpolate: () => void;
   onSmooth: (v: number) => void;
   onLock: () => void;
@@ -1060,6 +1076,7 @@ function TableOpsBar({ active, disabled, onSetEqual, onAddOffset, onScale, onInt
   const [off, setOff] = useState('1');
   const [fac, setFac] = useState('1');
   const [smo, setSmo] = useState('1');
+  const [bulk, setBulk] = useState('1');
   const off_disabled = disabled || !active;
   return (
     <div className="opsBar">
@@ -1069,6 +1086,16 @@ function TableOpsBar({ active, disabled, onSetEqual, onAddOffset, onScale, onInt
         <button className="opBtn" disabled={!canRedo} onClick={onRedo} title="Redo">↷</button>
         <button className="opBtn" disabled={!active} onClick={onCopy} title="Copy selection">⧉ Copy</button>
         <button className="opBtn" disabled={!active || !hasClip} onClick={onPaste} title="Paste at active cell">📋 Paste</button>
+      </span>
+      {/* Bulk raise/lower the whole selected block at once. */}
+      <span className="opGroup bulk">
+        <span className="opHelp">Naik / Turun blok</span>
+        <input type="number" value={bulk} onChange={(e) => setBulk(e.target.value)} disabled={off_disabled}
+          step="any" aria-label="step per block" />
+        <button className="opBtn raise" disabled={off_disabled} onClick={() => onBulkStep(+(bulk || '1'))}
+          title={`Naikkan semua sel terpilih +${bulk}`}>▲ +</button>
+        <button className="opBtn lower" disabled={off_disabled} onClick={() => onBulkStep(-(+(bulk || '1')))}
+          title={`Turunkan semua sel terpilih −${bulk}`}>▼ −</button>
       </span>
       <span className="opGroup">
         <span className="opHelp">Set</span>

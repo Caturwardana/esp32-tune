@@ -331,6 +331,25 @@ button.ghost:hover { background: var(--bg-hover, #21262d); }
 }
 .opsBar .opGroup { display: flex; align-items: center; gap: 4px; }
 .opsBar .opHelp { font-size: 11px; color: var(--text-muted, #8b949e); }
+/* Block raise/lower — the "ubah beberapa cell sekaligus" control. */
+.opsBar .opGroup.bulk {
+  padding: 4px 6px; border: 1px solid color-mix(in srgb, var(--info, #58a6ff) 35%, transparent);
+  border-radius: var(--radius-sm, 6px);
+  background: color-mix(in srgb, var(--info, #58a6ff) 8%, transparent);
+}
+.opsBar .opGroup.bulk .opHelp { font-weight: 600; color: var(--info, #58a6ff); }
+.opsBar .opBtn.raise {
+  background: color-mix(in srgb, var(--success, #238636) 22%, var(--bg-hover, #21262d));
+  border-color: color-mix(in srgb, var(--success, #238636) 55%, var(--border-default, #484f58));
+  color: var(--success, #238636); font-weight: 700;
+}
+.opsBar .opBtn.lower {
+  background: color-mix(in srgb, var(--error, #f85149) 18%, var(--bg-hover, #21262d));
+  border-color: color-mix(in srgb, var(--error, #f85149) 50%, var(--border-default, #484f58));
+  color: var(--error, #f85149); font-weight: 700;
+}
+.opsBar .opBtn.raise:hover:not(:disabled) { background: var(--success, #238636); color: var(--text-inverse, #0a0e14); }
+.opsBar .opBtn.lower:hover:not(:disabled) { background: var(--error, #f85149); color: var(--text-inverse, #0a0e14); }
 
 /* LibreTune-style table selection: tap-and-drag selects a block; active cell stepper on top */
 table.tbl td.locked { outline: 2px dashed var(--warning, #d29922); }
